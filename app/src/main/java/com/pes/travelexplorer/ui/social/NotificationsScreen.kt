@@ -1,165 +1,165 @@
 package com.pes.travelexplorer.ui.social
 
-import com.pes.travelexplorer.ui.components.ExploTopBar
-import com.pes.travelexplorer.ui.components.ExploSkeletonList
-import com.pes.travelexplorer.ui.components.ExploEmptyState
-import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.pes.travelexplorer.data.model.SocialNotification
-import com.pes.travelexplorer.data.repository.SocialRepository
+import com.pes.travelexplorer.data.model.NotificationItem
+import com.pes.travelexplorer.data.model.NotificationType
+import com.pes.travelexplorer.data.model.notificationMessage
+import com.pes.travelexplorer.data.model.notificationRoute
 import com.pes.travelexplorer.ui.components.ExploCard
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-
-class NotificationsViewModel(
-    private val repository: SocialRepository = SocialRepository()
-) : ViewModel() {
-    private val _notifications = MutableStateFlow<List<SocialNotification>>(emptyList())
-    val notifications: StateFlow<List<SocialNotification>> = _notifications.asStateFlow()
-
-    private val _loading = MutableStateFlow(false)
-    val loading: StateFlow<Boolean> = _loading.asStateFlow()
-
-    init {
-        loadNotifications()
-    }
-
-    fun loadNotifications() {
-        viewModelScope.launch {
-            _loading.value = true
-            val uid = repository.currentUid
-            if (uid != null) {
-                repository.getNotifications(uid).onSuccess { _notifications.value = it }
-            }
-            _loading.value = false
-        }
-    }
-
-    fun markAsRead(notificationId: String) {
-        viewModelScope.launch {
-            repository.markNotificationAsRead(notificationId).onSuccess { loadNotifications() }
-        }
-    }
-
-    fun markAllAsRead() {
-        viewModelScope.launch {
-            repository.markAllNotificationsAsRead().onSuccess { loadNotifications() }
-        }
-    }
-
-    fun deleteNotification(notificationId: String) {
-        viewModelScope.launch {
-            repository.deleteNotification(notificationId).onSuccess { loadNotifications() }
-        }
-    }
-}
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploErrorState
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsScreen(
-    viewModel: NotificationsViewModel = viewModel(),
+    viewModel: NotificationsViewModel,
     onBack: () -> Unit = {},
-    onNavigateToDetail: (type: String, relatedId: String) -> Unit = { _, _ -> }
+    onOpen: (route: String) -> Unit = {}
 ) {
-    val notifications by viewModel.notifications.collectAsState()
-    val loading by viewModel.loading.collectAsState()
-
-    val unreadCount = notifications.count { !it.isRead }
+    val state by viewModel.state.collectAsState()
 
     Scaffold(
         topBar = {
             ExploTopBar(
                 title = "Notifications",
-                subtitle = "$unreadCount unread",
+                subtitle = if (state.unread == 0) "All caught up" else "${state.unread} unread",
                 onBack = onBack,
                 actions = {
-                    if (unreadCount > 0) {
-                        TextButton(onClick = { viewModel.markAllAsRead() }) {
-                            Text("Mark All Read")
-                        }
+                    if (state.unread > 0) {
+                        TextButton(onClick = viewModel::markAllRead) { Text("Mark All Read") }
                     }
                 }
             )
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(Dimens.ScreenPadding),
-            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
+        PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = viewModel::refresh,
+            modifier = Modifier.fillMaxSize().padding(padding)
         ) {
-            if (loading && notifications.isEmpty()) {
-                item { ExploSkeletonList(rows = 5, description = "Loading notifications") }
-            } else if (notifications.isEmpty()) {
-                item {
-                    ExploEmptyState(
-                        icon = Icons.Default.NotificationsNone,
-                        title = "No notifications yet.",
-                        message = "Friend requests, likes and comments show up here."
-                    )
+            // Always a scrolling list, so pulling works in every state.
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(Dimens.ScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
+            ) {
+                state.message?.let { item { SocialMessage(it, isError = true) } }
+                if (state.offline && state.items.isNotEmpty()) {
+                    item { SocialMessage("You're offline. Showing saved notifications.") }
                 }
-            } else {
-                items(notifications, key = { it.notificationId }) { notif ->
-                    ExploCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        containerColor = if (notif.isRead) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer,
-                        onClick = {
-                            if (!notif.isRead) viewModel.markAsRead(notif.notificationId)
-                            onNavigateToDetail(notif.type, notif.relatedId)
-                        }
-                    ) {
-                        val content = if (notif.isRead) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer
-                        Row(
-                            modifier = Modifier
-                                .padding(start = Dimens.SpaceMd, top = Dimens.SpaceSm, bottom = Dimens.SpaceSm, end = Dimens.SpaceXs)
-                                .fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val (icon, text) = when (notif.type) {
-                                "FRIEND_REQUEST" -> Icons.Default.PersonAdd to "${notif.actorName} sent you a friend request."
-                                "FRIEND_ACCEPT" -> Icons.Default.People to "${notif.actorName} accepted your friend request."
-                                "POST_LIKE" -> Icons.Default.Favorite to "${notif.actorName} liked your post."
-                                "POST_COMMENT" -> Icons.Default.ChatBubbleOutline to "${notif.actorName} commented on your post."
-                                else -> Icons.Default.Notifications to "${notif.actorName} interacted with your profile."
-                            }
-                            Icon(icon, contentDescription = if (notif.isRead) null else "Unread", tint = MaterialTheme.colorScheme.primary)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text, fontWeight = if (!notif.isRead) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium, color = content)
-                                Text("Tap to view", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary.takeIf { notif.isRead } ?: content)
-                            }
-
-                            IconButton(onClick = { viewModel.deleteNotification(notif.notificationId) }) {
-                                Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete", tint = content.copy(alpha = 0.6f))
-                            }
-                        }
+                if (state.loadFailed) {
+                    item {
+                        ExploErrorState(
+                            title = "Couldn't load notifications.",
+                            message = "Please check your internet connection and try again.",
+                            onRetry = viewModel::retry
+                        )
                     }
                 }
+
+                when {
+                    state.loading -> item { ExploSkeletonList(rows = 5, description = "Loading notifications") }
+                    state.items.isEmpty() && !state.loadFailed -> item {
+                        ExploEmptyState(
+                            icon = Icons.Default.NotificationsNone,
+                            title = if (state.offline) "Waiting for connection" else "No notifications yet.",
+                            message = when {
+                                state.uid == null -> "Sign in to see your notifications."
+                                state.offline -> "Notifications appear when you're back online."
+                                else -> "Friend requests, likes and comments show up here."
+                            }
+                        )
+                    }
+                    else -> items(state.items, key = { it.notification.notificationId }) { item ->
+                        NotificationRow(
+                            item = item,
+                            onClick = {
+                                if (!item.isRead) viewModel.markRead(item)
+                                notificationRoute(item.notification)?.let(onOpen)
+                            },
+                            onDelete = { viewModel.delete(item) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationRow(item: NotificationItem, onClick: () -> Unit, onDelete: () -> Unit) {
+    val notification = item.notification
+    ExploCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = if (item.isRead) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer,
+        onClick = onClick
+    ) {
+        val content = if (item.isRead) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer
+        Row(
+            modifier = Modifier
+                .padding(start = Dimens.SpaceMd, top = Dimens.SpaceSm, bottom = Dimens.SpaceSm, end = Dimens.SpaceXs)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val icon = when (notification.type) {
+                NotificationType.FRIEND_REQUEST -> Icons.Default.PersonAdd
+                NotificationType.FRIEND_ACCEPT -> Icons.Default.People
+                NotificationType.POST_LIKE -> Icons.Default.Favorite
+                NotificationType.POST_COMMENT -> Icons.Default.ChatBubbleOutline
+                NotificationType.REVIEW_LIKE -> Icons.Default.Star
+                else -> Icons.Default.Notifications
+            }
+            Icon(icon, contentDescription = if (item.isRead) null else "Unread", tint = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    notificationMessage(notification),
+                    fontWeight = if (item.isRead) FontWeight.Normal else FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = content
+                )
+                Text(
+                    android.text.format.DateUtils.getRelativeTimeSpanString(notification.createdAt).toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = content
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = content.copy(alpha = 0.6f))
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.PostsLoadError
+import android.util.Log
 import com.pes.travelexplorer.data.model.isLimitedProfile
 import com.pes.travelexplorer.ui.components.ExploTopBar
 import com.pes.travelexplorer.ui.components.ExploSkeletonList
@@ -60,6 +62,9 @@ class UserProfileViewModel(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _postsFailed = MutableStateFlow(false)
+    val postsFailed: StateFlow<Boolean> = _postsFailed.asStateFlow()
+
     init {
         loadData()
     }
@@ -70,9 +75,23 @@ class UserProfileViewModel(
             // Status first: it decides whether the profile is shown as private.
             _friendshipStatus.value = repository.getFriendshipStatus(targetUid).status
             repository.getProfile(targetUid).onSuccess { _profile.value = it }
-            repository.getUserPosts(targetUid).onSuccess { _posts.value = it }
+            loadPosts()
             _loading.value = false
         }
+    }
+
+    fun retryPosts() {
+        viewModelScope.launch { loadPosts() }
+    }
+
+    private suspend fun loadPosts() {
+        _postsFailed.value = false
+        repository.getUserPosts(targetUid)
+            .onSuccess { _posts.value = it }
+            .onFailure {
+                Log.e("UserProfile", "Loading posts failed.", it)
+                _postsFailed.value = true
+            }
     }
 
     fun sendFriendRequest() {
@@ -117,6 +136,7 @@ fun UserProfileScreen(
 
     val profile by viewModel.profile.collectAsState()
     val posts by viewModel.posts.collectAsState()
+    val postsFailed by viewModel.postsFailed.collectAsState()
     val friendshipStatus by viewModel.friendshipStatus.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
@@ -277,7 +297,9 @@ fun UserProfileScreen(
                     Text("Travel Posts & Stories", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
 
-                if (posts.isEmpty()) {
+                if (postsFailed) {
+                    item { PostsLoadError(onRetry = viewModel::retryPosts) }
+                } else if (posts.isEmpty()) {
                     item {
                         Text("No posts shared yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

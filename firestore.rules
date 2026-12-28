@@ -96,22 +96,65 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------
-    // Notifications: the actor is the signed-in writer (no impersonation), and
-    // each type must be backed by the action it reports.
+    // Notifications: the actor is the signed-in writer, the recipient is the one
+    // the action concerns, the action is still in place, and the id is the single
+    // id that action allows (NotificationIds in the app), so it cannot be repeated.
+    // Limits: this cannot rate-limit new comments or new friend requests; that
+    // needs a trusted backend.
     // -----------------------------------------------------
 
-    function notificationBackedByAction(data, recipientUid) {
-      return
+    function postNotificationValid(data, recipientUid, notifId) {
+      let postPath = /databases/$(database)/documents/posts/$(data.relatedId);
+      return get(postPath).data.authorUid == recipientUid && (
         (data.type == 'POST_LIKE' &&
+          notifId == 'POST_LIKE_' + data.actorUid + '_' + data.relatedId &&
           exists(/databases/$(database)/documents/posts/$(data.relatedId)/likes/$(data.actorUid))) ||
+        // The comment's own id is the part after 'POST_COMMENT_'.
         (data.type == 'POST_COMMENT' &&
-          get(/databases/$(database)/documents/posts/$(data.relatedId)).data.authorUid == recipientUid) ||
-        (data.type == 'REVIEW_LIKE' &&
-          exists(/databases/$(database)/documents/reviews/$(data.relatedId)/likes/$(data.actorUid))) ||
-        (data.type == 'FRIEND_REQUEST' &&
-          exists(/databases/$(database)/documents/users/$(recipientUid)/friendRequests/$(data.actorUid + '_' + recipientUid))) ||
-        (data.type == 'FRIEND_ACCEPT' &&
-          exists(/databases/$(database)/documents/users/$(data.actorUid)/friendRequests/$(data.relatedId)));
+          notifId.matches('POST_COMMENT_[A-Za-z0-9]+') &&
+          get(/databases/$(database)/documents/posts/$(data.relatedId)/comments/$(notifId.split('_')[2])).data.authorUid
+            == data.actorUid)
+      );
+    }
+
+    function reviewNotificationValid(data, recipientUid, notifId) {
+      return notifId == 'REVIEW_LIKE_' + data.actorUid + '_' + data.relatedId &&
+        get(/databases/$(database)/documents/reviews/$(data.relatedId)).data.authorUid == recipientUid &&
+        exists(/databases/$(database)/documents/reviews/$(data.relatedId)/likes/$(data.actorUid));
+    }
+
+    // A request the actor sent to the recipient, still pending.
+    function friendRequestNotificationValid(data, recipientUid, notifId) {
+      let req = get(/databases/$(database)/documents/users/$(recipientUid)/friendRequests/$(data.actorUid + '_' + recipientUid)).data;
+      return data.relatedId == data.actorUid + '_' + recipientUid &&
+        req.senderUid == data.actorUid &&
+        req.status == 'PENDING' &&
+        notifId == 'FRIEND_REQUEST_' + data.actorUid + '_' + string(req.createdAt);
+    }
+
+    // A request the recipient sent, which the actor has accepted.
+    function friendAcceptNotificationValid(data, recipientUid, notifId) {
+      let req = get(/databases/$(database)/documents/users/$(data.actorUid)/friendRequests/$(recipientUid + '_' + data.actorUid)).data;
+      return data.relatedId == recipientUid + '_' + data.actorUid &&
+        req.senderUid == recipientUid &&
+        req.status == 'ACCEPTED' &&
+        notifId == 'FRIEND_ACCEPT_' + data.actorUid + '_' + string(req.createdAt);
+    }
+
+    function notificationBackedByAction(data, recipientUid, notifId) {
+      return data.type in ['POST_LIKE', 'POST_COMMENT']
+        ? postNotificationValid(data, recipientUid, notifId)
+        : data.type == 'REVIEW_LIKE'
+          ? reviewNotificationValid(data, recipientUid, notifId)
+          : data.type == 'FRIEND_REQUEST'
+            ? friendRequestNotificationValid(data, recipientUid, notifId)
+            : data.type == 'FRIEND_ACCEPT' && friendAcceptNotificationValid(data, recipientUid, notifId);
+    }
+
+    // The name shown in a notification must be the actor's own.
+    function callerDisplayName() {
+      let name = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('displayName', '');
+      return name != '' ? name : 'A traveler';
     }
 
     // -----------------------------------------------------
@@ -450,10 +493,10 @@ service cloud.firestore {
             'REVIEW_LIKE'
           ] &&
           request.resource.data.isRead == false &&
-          request.resource.data.actorName is string &&
+          request.resource.data.actorName == callerDisplayName() &&
           request.resource.data.relatedId is string &&
           request.resource.data.createdAt is int &&
-          notificationBackedByAction(request.resource.data, userId);
+          notificationBackedByAction(request.resource.data, userId, notifId);
 
         allow update: if isOwner(userId) &&
           request.resource.data.diff(resource.data)

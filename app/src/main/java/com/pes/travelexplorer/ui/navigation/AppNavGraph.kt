@@ -74,6 +74,9 @@ fun AppNavGraph() {
     val journal: JournalViewModel = viewModel(factory = factory)
     val countryExplorerVM: CountryExplorerViewModel = viewModel(factory = factory)
     val explorationVM: ExplorationProgressViewModel = viewModel(factory = factory)
+    // Created outside the NavHost so the bell and the list share it across screens.
+    val notificationsVM: NotificationsViewModel = viewModel()
+    val notificationsState by notificationsVM.state.collectAsState()
 
     val saved by wishlist.wishlist.collectAsState()
     val savedCodes = saved.map { it.cca3 }.toSet()
@@ -127,7 +130,7 @@ fun AppNavGraph() {
 
     val communityRoutes = listOf(
         "find_friends", "friends", "friend_requests", "friends_activity", "privacy_settings",
-        "notifications", "post_detail/{postId}", "user_profile/{userId}"
+        "notifications", "review/{reviewId}", "post_detail/{postId}", "user_profile/{userId}"
     )
     val exploreRoutes = listOf("country_details", "states", "cities", "region", "tourist_places", "map", "currency_converter")
 
@@ -458,6 +461,7 @@ fun AppNavGraph() {
                         onOpenFriendRequests = { navController.navigate("friend_requests") },
                         onOpenFriendsActivity = { navController.navigate("friends_activity") },
                         onOpenPrivacySettings = { navController.navigate("privacy_settings") },
+                        unreadNotifications = notificationsState.unread,
                         onOpenNotifications = { navController.navigate("notifications") },
                         onOpenProfile = { navController.navigate("profile") },
                         onOpenPostDetail = { postId -> navController.navigate("post_detail/$postId") }
@@ -515,15 +519,19 @@ fun AppNavGraph() {
 
                 composable("notifications") {
                     NotificationsScreen(
+                        viewModel = notificationsVM,
                         onBack = { navController.popBackStack() },
-                        onNavigateToDetail = { type, relatedId ->
-                            when (type) {
-                                "FRIEND_REQUEST" -> navController.navigate("friend_requests")
-                                "FRIEND_ACCEPT" -> navController.navigate("friends")
-                                "POST_LIKE", "POST_COMMENT" -> navController.navigate("post_detail/$relatedId")
-                                else -> {}
-                            }
-                        }
+                        onOpen = { route -> navController.navigate(route) }
+                    )
+                }
+
+                composable(
+                    route = "review/{reviewId}",
+                    arguments = listOf(navArgument("reviewId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    ReviewDetailScreen(
+                        reviewId = backStackEntry.arguments?.getString("reviewId").orEmpty(),
+                        onBack = { navController.popBackStack() }
                     )
                 }
 

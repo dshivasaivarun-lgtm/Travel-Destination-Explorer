@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.data.model
 
+import com.google.firebase.firestore.PropertyName
 object ProfileVisibility {
     const val PUBLIC = "PUBLIC"
     const val FRIENDS = "FRIENDS"
@@ -141,6 +142,9 @@ data class SocialNotification(
     val type: String = "", // FRIEND_REQUEST, FRIEND_ACCEPT, POST_LIKE, POST_COMMENT, REVIEW_LIKE
     val relatedId: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+    // Without the names, Firestore would store this Kotlin "is" property as "read".
+    @get:PropertyName("isRead")
+    @field:PropertyName("isRead")
     val isRead: Boolean = false
 )
 

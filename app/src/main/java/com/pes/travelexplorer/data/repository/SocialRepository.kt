@@ -1,5 +1,10 @@
 package com.pes.travelexplorer.data.repository
 
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.Flow
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Source
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
@@ -39,7 +44,7 @@ import java.io.IOException
 class SocialRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
-) {
+) : NotificationSource {
     val currentUid: String?
         get() = try { auth.currentUser?.uid } catch (_: Exception) { null }
 
@@ -347,6 +352,7 @@ class SocialRepository(
                 .get()
                 .await()
                 .toPosts()
+            if (posts.isEmpty()) requireServer()
             Result.success(posts)
         } catch (e: CancellationException) {
             throw e
@@ -468,6 +474,7 @@ class SocialRepository(
                 .limit(100)
                 .get()
                 .await()
+            if (snapshot.isEmpty) requireServer()
             Result.success(snapshot.toObjects(PostComment::class.java))
         } catch (e: CancellationException) {
             throw e
@@ -507,7 +514,7 @@ class SocialRepository(
             }.await()
 
             if (postAuthor.isNotBlank() && postAuthor != uid) {
-                sendNotification(postAuthor, NOTIF_POST_COMMENT, actorDisplayName(), postId)
+                sendNotification(postAuthor, NotificationType.POST_COMMENT, postId, NotificationIds.postComment(commentRef.id))
             }
             Result.success(commentRef.id)
         } catch (e: CancellationException) {
@@ -564,7 +571,7 @@ class SocialRepository(
             }.await()
 
             if (like && changed && postAuthor.isNotBlank() && postAuthor != uid) {
-                sendNotification(postAuthor, NOTIF_POST_LIKE, actorDisplayName(), postId)
+                sendNotification(postAuthor, NotificationType.POST_LIKE, postId, NotificationIds.postLike(uid, postId))
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -600,40 +607,12 @@ class SocialRepository(
         try {
             val blocked = blockedIds(uid)
             val posts = friendActivityPosts(uid, includeSelf = false)
+            if (posts.isEmpty()) requireServer()
             Result.success(
                 posts.filter { it.authorUid !in blocked }
                     .sortedByDescending { it.createdAt }
                     .take(FEED_LIMIT.toInt())
             )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun markAllNotificationsAsRead(): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
-            val snap = firestore.collection("users").document(uid).collection("notifications").get().await()
-            firestore.runBatch { batch ->
-                snap.documents.forEach { doc ->
-                    batch.update(doc.reference, "isRead", true)
-                }
-            }.await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteNotification(notificationId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
-            firestore.collection("users").document(uid).collection("notifications").document(notificationId).delete().await()
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -823,9 +802,9 @@ class SocialRepository(
 
             sendNotification(
                 recipientUid = receiverUid,
-                type = NOTIF_FRIEND_REQUEST,
-                actorName = senderProfile?.displayName ?: "A traveler",
-                relatedId = reqId
+                type = NotificationType.FRIEND_REQUEST,
+                relatedId = reqId,
+                notificationId = NotificationIds.friendRequest(uid, request.createdAt)
             )
 
             Result.success(Unit)
@@ -854,9 +833,9 @@ class SocialRepository(
 
             sendNotification(
                 recipientUid = request.senderUid,
-                type = NOTIF_FRIEND_ACCEPT,
-                actorName = actorDisplayName(),
-                relatedId = request.id
+                type = NotificationType.FRIEND_ACCEPT,
+                relatedId = request.id,
+                notificationId = NotificationIds.friendAccept(uid, request.createdAt)
             )
 
             Result.success(Unit)
@@ -1023,6 +1002,7 @@ class SocialRepository(
                 .toPosts()
             val friendPosts = if (me != null) friendActivityPosts(me, includeSelf = true) else emptyList()
             val blocked = blockedIds(me)
+            if (publicPosts.isEmpty() && friendPosts.isEmpty()) requireServer()
             Result.success(
                 (publicPosts + friendPosts)
                     .filter { it.authorUid !in blocked }
@@ -1225,7 +1205,7 @@ class SocialRepository(
             }.await()
 
             if (like && changed && authorUid.isNotBlank() && authorUid != uid) {
-                sendNotification(authorUid, NOTIF_REVIEW_LIKE, actorDisplayName(), reviewId)
+                sendNotification(authorUid, NotificationType.REVIEW_LIKE, reviewId, NotificationIds.reviewLike(uid, reviewId))
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1235,62 +1215,127 @@ class SocialRepository(
         }
     }
 
+    /** One review, or null if it was deleted. */
+    suspend fun getReview(reviewId: String): Result<DestinationReview?> = withContext(Dispatchers.IO) {
+        try {
+            val doc = firestore.collection("reviews").document(reviewId).get().await()
+            Result.success(doc.toObject(DestinationReview::class.java)?.copy(reviewId = doc.id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     // ---- NOTIFICATIONS ----
 
-    suspend fun getNotifications(uid: String): Result<List<SocialNotification>> = withContext(Dispatchers.IO) {
+    private fun notifications(uid: String) =
+        firestore.collection("users").document(uid).collection("notifications")
+
+    private fun QuerySnapshot.toNotifications(): List<SocialNotification> =
+        documents.mapNotNull { doc ->
+            try {
+                doc.toObject(SocialNotification::class.java)?.copy(
+                    notificationId = doc.id,
+                    // The stored field is "isRead"; read it by name.
+                    isRead = doc.getBoolean("isRead") ?: false
+                )
+            } catch (e: RuntimeException) {
+                logW("Skipping unreadable notification ${doc.id}.", e)
+                null
+            }
+        }
+
+    private fun latest(uid: String) =
+        notifications(uid).orderBy("createdAt", Query.Direction.DESCENDING).limit(NOTIFICATION_LIMIT)
+
+    override fun observeNotifications(uid: String): Flow<NotificationSnapshot> = callbackFlow {
+        val registration = latest(uid).addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
+            if (error != null) close(error)
+            else if (snap != null) trySend(NotificationSnapshot(snap.toNotifications(), snap.metadata.isFromCache))
+        }
+        awaitClose { registration.remove() }
+    }
+
+    override fun observeUnreadNotifications(uid: String): Flow<List<SocialNotification>> = callbackFlow {
+        val registration = notifications(uid).orderBy("createdAt", Query.Direction.DESCENDING).limit(UNREAD_LIMIT)
+            .addSnapshotListener { snap, error ->
+                if (error != null) close(error)
+                else if (snap != null) trySend(snap.toNotifications().filter { !it.isRead })
+            }
+        awaitClose { registration.remove() }
+    }
+
+    override suspend fun refreshNotifications(uid: String): Result<NotificationSnapshot> = notificationCall {
+        NotificationSnapshot(latest(uid).get(Source.SERVER).await().toNotifications())
+    }
+
+    override suspend fun markNotificationsRead(uid: String, ids: List<String>): Result<Unit> = notificationCall {
+        firestore.runBatch { batch ->
+            ids.forEach { batch.update(notifications(uid).document(it), "isRead", true) }
+        }.await()
+        Unit
+    }
+
+    override suspend fun markAllNotificationsRead(uid: String): Result<Unit> = notificationCall {
+        // A batch holds at most 500 writes.
+        notifications(uid).get().await().documents.filter { it.getBoolean("isRead") != true }.chunked(400).forEach { chunk ->
+            firestore.runBatch { batch -> chunk.forEach { batch.update(it.reference, "isRead", true) } }.await()
+        }
+    }
+
+    override suspend fun deleteNotifications(uid: String, ids: List<String>): Result<Unit> = notificationCall {
+        firestore.runBatch { batch ->
+            ids.forEach { batch.delete(notifications(uid).document(it)) }
+        }.await()
+        Unit
+    }
+
+    private suspend fun <T> notificationCall(block: suspend () -> T): Result<T> = withContext(Dispatchers.IO) {
         try {
-            val snap = firestore.collection("users").document(uid)
-                .collection("notifications")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(50)
-                .get()
-                .await()
-            Result.success(snap.toObjects(SocialNotification::class.java))
+            Result.success(block())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logW("Notification request failed.", e)
             Result.failure(e)
         }
     }
 
-    suspend fun markNotificationAsRead(notificationId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
-            firestore.collection("users").document(uid)
-                .collection("notifications").document(notificationId)
-                .update("isRead", true).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    private suspend fun sendNotification(recipientUid: String, type: String, actorName: String, relatedId: String) {
+    /**
+     * Tells [recipientUid] about an action that has already been saved. A failure is retried
+     * if temporary and always logged; it never fails the action itself. [notificationId] comes
+     * from [NotificationIds], so a repeat is refused by the rules.
+     */
+    private suspend fun sendNotification(recipientUid: String, type: String, relatedId: String, notificationId: String) {
         val actorUid = currentUid ?: return
         try {
-            val notifRef = firestore.collection("users").document(recipientUid).collection("notifications").document()
-            val notif = SocialNotification(
-                notificationId = notifRef.id,
-                recipientUid = recipientUid,
-                actorUid = actorUid,
-                actorName = actorName,
-                type = type,
-                relatedId = relatedId
-            )
-            notifRef.set(notif).await()
+            withTransientRetry {
+                // The rules require the name stored on the actor's own profile.
+                val name = firestore.collection("users").document(actorUid).get().await()
+                    .getString("displayName").orEmpty().ifEmpty { "A traveler" }
+                val notif = SocialNotification(
+                    notificationId = notificationId,
+                    recipientUid = recipientUid,
+                    actorUid = actorUid,
+                    actorName = name,
+                    type = type,
+                    relatedId = relatedId
+                )
+                notifications(recipientUid).document(notificationId).set(notif).await()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logW("Notification '$type' to $recipientUid was not saved.", e)
+            if (isPermissionDenied(e)) {
+                logW("Notification '$type' to $recipientUid was refused (already sent, blocked, or not allowed).", e)
+            } else {
+                logE("Notification '$type' to $recipientUid could not be saved.", e)
+            }
         }
     }
 
     // ---- INTERNAL HELPERS ----
-
-    private fun actorDisplayName(): String =
-        auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "A traveler"
 
     /** Mirrors the account visibility onto the author's own reviews (PUBLIC or PRIVATE). */
     private fun reviewVisibilityFor(accountVisibility: String): String =
@@ -1426,7 +1471,7 @@ class SocialRepository(
     private suspend fun friendActivityPosts(me: String, includeSelf: Boolean): List<SocialPost> = coroutineScope {
         val friends = getFriendUids(me).take(MAX_FEED_AUTHORS)
         val authors = if (includeSelf) friends + me else friends
-        authors.map { author ->
+        val results = authors.map { author ->
             async {
                 try {
                     val base = firestore.collection("posts").whereEqualTo("authorUid", author)
@@ -1434,15 +1479,26 @@ class SocialRepository(
                     else base.whereIn("visibility", PostAudience.listable(isOwnPosts = false, isFriend = true).orEmpty())
                     query.orderBy("createdAt", Query.Direction.DESCENDING)
                         .limit(FEED_PER_AUTHOR)
-                        .get().await().toPosts()
+                        .get().await().toPosts().let { Result.success(it) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     logW("Feed query failed for author $author.", e)
-                    emptyList()
+                    Result.failure<List<SocialPost>>(e)
                 }
             }
-        }.awaitAll().flatten()
+        }.awaitAll()
+        if (results.isNotEmpty() && results.all { it.isFailure }) throw results.first().exceptionOrNull()!!
+        results.flatMap { it.getOrDefault(emptyList()) }
+    }
+
+    /**
+     * Firestore answers from its cache when offline, so an empty result may only mean there is
+     * no connection. Throws unless the server can be reached.
+     */
+    private suspend fun requireServer() {
+        val uid = currentUid ?: return
+        firestore.collection("users").document(uid).get(Source.SERVER).await()
     }
 
     /** Document read that treats denied or failed reads as "no document". Cancellation still propagates. */
@@ -1493,6 +1549,8 @@ class SocialRepository(
 
     companion object {
         private const val TAG = "SocialRepository"
+        private const val NOTIFICATION_LIMIT = 50L
+        private const val UNREAD_LIMIT = 100L
         private const val REPAIR_MIN_INTERVAL_MS = 5 * 60_000L
         private val lastRepairAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
         private const val MAX_TRANSIENT_ATTEMPTS = 3
@@ -1506,11 +1564,6 @@ class SocialRepository(
         private const val WHERE_IN_LIMIT = 10
         private const val POST_PUBLIC = "PUBLIC"
         private const val POST_FRIENDS = "FRIENDS"
-        private const val NOTIF_FRIEND_REQUEST = "FRIEND_REQUEST"
-        private const val NOTIF_FRIEND_ACCEPT = "FRIEND_ACCEPT"
-        private const val NOTIF_POST_LIKE = "POST_LIKE"
-        private const val NOTIF_POST_COMMENT = "POST_COMMENT"
-        private const val NOTIF_REVIEW_LIKE = "REVIEW_LIKE"
         private val ALLOWED_VISIBILITIES = setOf(ProfileVisibility.PUBLIC, ProfileVisibility.PRIVATE)
         private val USERNAME_REGEX = Regex("^[a-zA-Z0-9_]{3,20}$")
 
@@ -1543,6 +1596,10 @@ class SocialRepository(
                 attempt++
             }
         }
+    }
+
+    private fun logE(msg: String, e: Throwable) {
+        try { Log.e(TAG, msg, e) } catch (_: Throwable) { println("[$TAG] E: $msg") }
     }
 
     private fun logW(msg: String, e: Throwable) {

@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.profile
 
+import com.pes.travelexplorer.ui.components.PostsLoadError
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -331,10 +332,7 @@ fun ProfileScreen(
                 val posts = myPosts
                 postDeleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 when {
-                    postsFailed -> {
-                        Text("Couldn't load your posts.", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = { postsAttempt++ }) { Text("Try again") }
-                    }
+                    postsFailed -> PostsLoadError(onRetry = { postsAttempt++ })
                     posts == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     posts.isEmpty() -> Text(
                         "You haven't shared any posts yet.",

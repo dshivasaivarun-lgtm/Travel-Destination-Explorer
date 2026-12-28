@@ -154,6 +154,17 @@ fun ExploErrorState(
     )
 }
 
+/** Shown wherever posts could not be loaded. */
+@Composable
+fun PostsLoadError(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    ExploErrorState(
+        title = "Couldn't load posts.",
+        message = "Please check your internet connection and try again.",
+        modifier = modifier,
+        onRetry = onRetry
+    )
+}
+
 /** Confirmation for destructive or irreversible actions. */
 @Composable
 fun ExploConfirmDialog(

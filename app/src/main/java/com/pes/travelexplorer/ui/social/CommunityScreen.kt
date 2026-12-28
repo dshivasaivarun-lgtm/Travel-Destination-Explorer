@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.PostsLoadError
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
@@ -52,6 +53,7 @@ fun CommunityScreen(
     onOpenFriendRequests: () -> Unit = {},
     onOpenFriendsActivity: () -> Unit = {},
     onOpenPrivacySettings: () -> Unit = {},
+    unreadNotifications: Int = 0,
     onOpenNotifications: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenPostDetail: (String) -> Unit = {}
@@ -59,6 +61,7 @@ fun CommunityScreen(
     val posts by viewModel.posts.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
+    val loadFailed by viewModel.loadFailed.collectAsState()
     LaunchedEffect(Unit) { viewModel.loadPosts() }
 
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
@@ -88,7 +91,16 @@ fun CommunityScreen(
                 subtitle = "Travel stories from people",
                 actions = {
                     IconButton(onClick = onOpenNotifications) {
-                        Icon(imageVector = Icons.Default.Notifications, contentDescription = "Notifications")
+                        BadgedBox(badge = {
+                            if (unreadNotifications > 0) {
+                                Badge { Text(if (unreadNotifications > 99) "99+" else "$unreadNotifications") }
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = if (unreadNotifications > 0) "Notifications, $unreadNotifications unread" else "Notifications"
+                            )
+                        }
                     }
                     IconButton(onClick = onOpenProfile) {
                         Icon(imageVector = Icons.Default.AccountCircle, contentDescription = "Profile", tint = MaterialTheme.colorScheme.primary)
@@ -146,7 +158,11 @@ fun CommunityScreen(
                 item { SocialMessage(message, isError = true) }
             }
 
+            // Posts already on screen stay below the message.
+            if (loadFailed) item { PostsLoadError(onRetry = viewModel::loadPosts) }
+
             when {
+                loadFailed && filteredPosts.isEmpty() -> Unit
                 loading && posts.isEmpty() -> item {
                     ExploSkeletonList(rows = 3, rowHeight = 128.dp, description = "Loading posts")
                 }

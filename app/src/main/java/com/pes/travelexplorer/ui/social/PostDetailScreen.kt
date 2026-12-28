@@ -1,5 +1,8 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.PostsLoadError
+import com.google.firebase.firestore.FirebaseFirestoreException
+import android.util.Log
 import com.pes.travelexplorer.ui.components.ExploConfirmDialog
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextButton
@@ -59,6 +62,9 @@ class PostDetailViewModel(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _loadFailed = MutableStateFlow(false)
+    val loadFailed: StateFlow<Boolean> = _loadFailed.asStateFlow()
+
     val currentUid: String? get() = repository.currentUid
 
     init {
@@ -89,10 +95,22 @@ class PostDetailViewModel(
     fun loadPostAndComments() {
         viewModelScope.launch {
             _loading.value = true
-            repository.getPost(postId).onSuccess { _post.value = it }
-            repository.getPostComments(postId).onSuccess { _comments.value = it }
+            _loadFailed.value = false
+            repository.getPost(postId)
+                .onSuccess { _post.value = it }
+                .onFailure { report(it) }
+            repository.getPostComments(postId)
+                .onSuccess { _comments.value = it }
+                .onFailure { report(it) }
             _loading.value = false
         }
+    }
+
+    /** A refused read means the post is gone or private, which is shown as "not found". */
+    private fun report(error: Throwable) {
+        Log.e("PostDetail", "Loading the post failed.", error)
+        val refused = (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+        if (!refused) _loadFailed.value = true
     }
 
     fun addComment(text: String) {
@@ -127,6 +145,7 @@ fun PostDetailScreen(
     val post by viewModel.post.collectAsState()
     val comments by viewModel.comments.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    val loadFailed by viewModel.loadFailed.collectAsState()
 
     var commentText by remember { mutableStateOf("") }
     val message by viewModel.message.collectAsState()
@@ -176,6 +195,8 @@ fun PostDetailScreen(
                 rowHeight = 96.dp,
                 description = "Loading post"
             )
+        } else if (post == null && loadFailed) {
+            PostsLoadError(onRetry = viewModel::loadPostAndComments, modifier = Modifier.padding(padding))
         } else if (post == null) {
             ExploEmptyState(
                 icon = Icons.Default.SearchOff,
@@ -210,6 +231,8 @@ fun PostDetailScreen(
                         }
                     }
                 }
+
+                if (loadFailed) item { PostsLoadError(onRetry = viewModel::loadPostAndComments) }
 
                 item {
                     Text("Comments (${comments.size})", style = MaterialTheme.typography.titleMedium)

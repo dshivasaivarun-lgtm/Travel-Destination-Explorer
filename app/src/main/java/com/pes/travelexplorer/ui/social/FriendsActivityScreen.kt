@@ -1,5 +1,7 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.PostsLoadError
+import android.util.Log
 import com.pes.travelexplorer.ui.components.ExploTopBar
 import com.pes.travelexplorer.ui.components.ExploSkeletonList
 import com.pes.travelexplorer.ui.components.ExploEmptyState
@@ -36,6 +38,9 @@ class FriendsActivityViewModel(
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    private val _loadFailed = MutableStateFlow(false)
+    val loadFailed: StateFlow<Boolean> = _loadFailed.asStateFlow()
+
     init {
         loadFeed()
     }
@@ -43,7 +48,13 @@ class FriendsActivityViewModel(
     fun loadFeed() {
         viewModelScope.launch {
             _loading.value = true
-            repository.getFriendsActivityFeed().onSuccess { _feed.value = it }
+            _loadFailed.value = false
+            repository.getFriendsActivityFeed()
+                .onSuccess { _feed.value = it }
+                .onFailure {
+                    Log.e("FriendsActivity", "Loading activity failed.", it)
+                    _loadFailed.value = true
+                }
             _loading.value = false
         }
     }
@@ -58,6 +69,7 @@ fun FriendsActivityScreen(
 ) {
     val feed by viewModel.feed.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    val loadFailed by viewModel.loadFailed.collectAsState()
 
     Scaffold(
         topBar = { ExploTopBar(title = "Friends' Activity", onBack = onBack) }
@@ -69,7 +81,11 @@ fun FriendsActivityScreen(
             contentPadding = PaddingValues(Dimens.ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
-            if (loading && feed.isEmpty()) {
+            if (loadFailed) item { PostsLoadError(onRetry = viewModel::loadFeed) }
+
+            if (loadFailed && feed.isEmpty()) {
+                // The error above says it all.
+            } else if (loading && feed.isEmpty()) {
                 item { ExploSkeletonList(rows = 3, rowHeight = 128.dp, description = "Loading activity") }
             } else if (feed.isEmpty()) {
                 item {

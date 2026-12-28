@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.social
 
+import android.util.Log
 import com.pes.travelexplorer.data.model.PostAudience
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,6 +24,9 @@ class CommunityViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _loadFailed = MutableStateFlow(false)
+    val loadFailed: StateFlow<Boolean> = _loadFailed.asStateFlow()
+
     /** Audience the composer starts on; null until read. */
     private val _preselectedAudience = MutableStateFlow<String?>(null)
     val preselectedAudience: StateFlow<String?> = _preselectedAudience.asStateFlow()
@@ -39,13 +43,15 @@ class CommunityViewModel(
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
+            _loadFailed.value = false
             val res = repository.getPostsFeed()
             res.fold(
                 onSuccess = { list ->
                     _posts.value = list
                 },
                 onFailure = { err ->
-                    _error.value = err.localizedMessage ?: "Failed to load posts."
+                    Log.e("CommunityViewModel", "Loading the feed failed.", err)
+                    _loadFailed.value = true
                 }
             )
             _loading.value = false
@@ -66,7 +72,8 @@ class CommunityViewModel(
             res.fold(
                 onSuccess = { loadPosts() },
                 onFailure = { err ->
-                    _error.value = err.localizedMessage ?: "Failed to create post."
+                    Log.e("CommunityViewModel", "Creating a post failed.", err)
+                    _error.value = "Couldn't publish your post. Please check your internet connection and try again."
                     _loading.value = false
                 }
             )
