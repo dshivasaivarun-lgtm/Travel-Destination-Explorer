@@ -119,7 +119,7 @@ fun AppNavGraph() {
 
     val bottomNavDestinations = listOf(
         NavDestinationInfo("explore", "Explore", Icons.Default.Explore),
-        NavDestinationInfo("community", "Community", Icons.Default.Public),
+        NavDestinationInfo("community", "Feed", Icons.Default.DynamicFeed),
         NavDestinationInfo("wishlist", "Wishlist", Icons.Default.Favorite),
         NavDestinationInfo("trips", "Trips", Icons.Default.FlightTakeoff),
         NavDestinationInfo("journal", "Journal", Icons.Default.Book)
@@ -206,9 +206,20 @@ fun AppNavGraph() {
                 }
             }
 
+            // Firebase keeps the account between launches, so only signed-out users start at login.
+            // Read once: the start destination must not change while the app is running.
+            val startRoute = remember {
+                val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
+                when {
+                    user == null || user.isAnonymous -> "login"
+                    !user.isEmailVerified -> "email_verification"
+                    else -> "explore"
+                }
+            }
+
             NavHost(
                 navController = navController,
-                startDestination = "login"
+                startDestination = startRoute
             ) {
                 composable("welcome") {
                     WelcomeScreen(
@@ -418,10 +429,7 @@ fun AppNavGraph() {
                         visitedList = journalEntries,
                         wishlist = saved,
                         trips = tripList,
-                        onOpenCountryExplorer = { code, name ->
-                            val encodedName = URLEncoder.encode(name, StandardCharsets.UTF_8.toString())
-                            navController.navigate("country_explorer/$code/$encodedName")
-                        },
+                        onOpenPost = { postId -> navController.navigate("post_detail/$postId") },
                         onEditProfile = { navController.navigate("edit_profile") },
                         onSignIn = { navController.navigate("login") },
                         onLogout = {
@@ -451,7 +459,6 @@ fun AppNavGraph() {
                         onOpenFriendsActivity = { navController.navigate("friends_activity") },
                         onOpenPrivacySettings = { navController.navigate("privacy_settings") },
                         onOpenNotifications = { navController.navigate("notifications") },
-                        onOpenEditProfile = { navController.navigate("edit_profile") },
                         onOpenProfile = { navController.navigate("profile") },
                         onOpenPostDetail = { postId -> navController.navigate("post_detail/$postId") }
                     )

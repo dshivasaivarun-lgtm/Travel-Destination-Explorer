@@ -525,6 +525,20 @@ class SocialRepository(
         setPostLike(postId, like = false)
     }
 
+    /** Whether the signed-in user has liked the post. */
+    suspend fun isPostLiked(postId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val uid = currentUid ?: return@withContext Result.success(false)
+        try {
+            val like = firestore.collection("posts").document(postId)
+                .collection("likes").document(uid).get().await()
+            Result.success(like.exists())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private suspend fun setPostLike(postId: String, like: Boolean): Result<Unit> {
         val uid = currentUid ?: return Result.failure(Exception("Not authenticated"))
         return try {
@@ -972,6 +986,22 @@ class SocialRepository(
             firestore.collection("posts").document(postId)
                 .update(mapOf("visibility" to visibility, "updatedAt" to System.currentTimeMillis()))
                 .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes one of the signed-in user's posts; the rules refuse anyone else's. Its comments
+     * and likes stay behind, but cannot be read once the post is gone.
+     */
+    suspend fun deletePost(postId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        try {
+            firestore.collection("posts").document(postId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

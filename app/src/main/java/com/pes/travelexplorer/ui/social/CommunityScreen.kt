@@ -1,5 +1,9 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import kotlinx.coroutines.launch
+import com.pes.travelexplorer.data.repository.SocialRepository
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -9,7 +13,6 @@ import com.pes.travelexplorer.ui.components.ExploSkeletonList
 import com.pes.travelexplorer.ui.components.ExploEmptyState
 import com.pes.travelexplorer.ui.components.ExploAvatar
 import com.pes.travelexplorer.ui.theme.Dimens
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,16 +53,16 @@ fun CommunityScreen(
     onOpenFriendsActivity: () -> Unit = {},
     onOpenPrivacySettings: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
-    onOpenEditProfile: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenPostDetail: (String) -> Unit = {}
 ) {
     val posts by viewModel.posts.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
+    LaunchedEffect(Unit) { viewModel.loadPosts() }
 
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
-    val filters = listOf("All Public", "Friends' Posts", "My Posts")
+    val filters = listOf("Everyone", "Friends", "Mine")
 
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     // Null until the user picks; the composer then shows the preselected audience.
@@ -81,8 +84,8 @@ fun CommunityScreen(
     Scaffold(
         topBar = {
             ExploTopBar(
-                title = "Travel Community",
-                subtitle = "Stories & social connection",
+                title = "Feed",
+                subtitle = "Travel stories from people",
                 actions = {
                     IconButton(onClick = onOpenNotifications) {
                         Icon(imageVector = Icons.Default.Notifications, contentDescription = "Notifications")
@@ -111,20 +114,21 @@ fun CommunityScreen(
             verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
-                    item { ActionChip(label = "Find People", icon = Icons.Default.PersonAdd, onClick = onOpenFindFriends) }
-                    item { ActionChip(label = "My Friends", icon = Icons.Default.People, onClick = onOpenFriends) }
-                    item { ActionChip(label = "Requests", icon = Icons.Default.PersonSearch, onClick = onOpenFriendRequests) }
-                    item { ActionChip(label = "Activity", icon = Icons.Default.MenuBook, onClick = onOpenFriendsActivity) }
-                    item { ActionChip(label = "Privacy", icon = Icons.Default.Security, onClick = onOpenPrivacySettings) }
-                    item { ActionChip(label = "Edit Profile", icon = Icons.Default.Edit, onClick = onOpenEditProfile) }
+                ExploCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = Dimens.SpaceSm)) {
+                        val tile = Modifier.weight(1f)
+                        Shortcut("Find", Icons.Default.PersonAdd, onOpenFindFriends, tile)
+                        Shortcut("Friends", Icons.Default.People, onOpenFriends, tile)
+                        Shortcut("Requests", Icons.Default.PersonSearch, onOpenFriendRequests, tile)
+                        Shortcut("Activity", Icons.Default.MenuBook, onOpenFriendsActivity, tile)
+                        Shortcut("Privacy", Icons.Default.Security, onOpenPrivacySettings, tile)
+                    }
                 }
             }
 
             item {
-                PrimaryScrollableTabRow(
+                PrimaryTabRow(
                     selectedTabIndex = selectedFilter,
-                    edgePadding = 0.dp,
                     containerColor = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.primary
                 ) {
@@ -247,23 +251,34 @@ fun CommunityScreen(
     }
 }
 
+/** One of the equal-width shortcuts above the feed. */
 @Composable
-fun ActionChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface
+private fun Shortcut(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.clickable(onClick = onClick).padding(vertical = Dimens.SpaceXs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)
     ) {
-        Row(
-            modifier = Modifier
-                .heightIn(min = Dimens.TouchTarget)
-                .padding(horizontal = Dimens.SpaceMd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.primary)
-            Text(text = label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.padding(10.dp).size(Dimens.IconMd),
+                tint = MaterialTheme.colorScheme.primary
+            )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -377,9 +392,59 @@ fun PostCard(post: SocialPost, onClick: () -> Unit = {}) {
                 horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PostCount(Icons.Default.FavoriteBorder, post.likeCount, "likes")
+                LikeButton(post)
                 PostCount(Icons.Default.ChatBubbleOutline, post.commentCount, "comments")
             }
+        }
+    }
+}
+
+@Composable
+private fun LikeButton(post: SocialPost) {
+    val repository = remember { SocialRepository() }
+    val scope = rememberCoroutineScope()
+    // Null until read.
+    var liked by remember(post.postId) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(post.postId) { mutableStateOf(false) }
+    var failed by remember(post.postId) { mutableStateOf(false) }
+    // The count after a tap, kept with the loaded count it was based on so a reload replaces it.
+    var basedOn by rememberSaveable(post.postId) { mutableIntStateOf(-1) }
+    var tapped by rememberSaveable(post.postId) { mutableIntStateOf(0) }
+    val count = if (basedOn == post.likeCount) tapped else post.likeCount
+
+    LaunchedEffect(post.postId) { liked = repository.isPostLiked(post.postId).getOrNull() }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            enabled = liked != null && !busy,
+            onClick = {
+                val wasLiked = liked == true
+                val before = count
+                busy = true
+                failed = false
+                liked = !wasLiked
+                basedOn = post.likeCount
+                tapped = if (wasLiked) maxOf(0, before - 1) else before + 1
+                scope.launch {
+                    val result = if (wasLiked) repository.unlikePost(post.postId) else repository.likePost(post.postId)
+                    if (result.isFailure) {
+                        liked = wasLiked
+                        tapped = before
+                        failed = true
+                    }
+                    busy = false
+                }
+            }
+        ) {
+            Icon(
+                imageVector = if (liked == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                contentDescription = if (liked == true) "Unlike" else "Like",
+                tint = if (liked == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(text = "$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (failed) {
+            Text("  Couldn't update the like", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }

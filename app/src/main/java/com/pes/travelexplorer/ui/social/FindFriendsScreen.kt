@@ -26,8 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pes.travelexplorer.data.model.FriendshipStatus
-import com.pes.travelexplorer.data.model.UserProfile
-import com.pes.travelexplorer.data.repository.SocialRepository
 import com.pes.travelexplorer.ui.components.ExploAvatar
 import com.pes.travelexplorer.ui.components.ExploCard
 
@@ -42,19 +40,6 @@ fun FindFriendsScreen(
     val statuses by viewModel.statuses.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val msg by viewModel.message.collectAsState()
-
-    val repository = remember { SocialRepository() }
-    var currentUserProfile by remember { mutableStateOf<UserProfile?>(null) }
-
-    LaunchedEffect(Unit) {
-        val uid = repository.currentUid
-        if (uid != null) {
-            repository.getProfile(uid).onSuccess { prof ->
-                currentUserProfile = prof
-            }
-        }
-    }
-
 
     Scaffold(
         topBar = { ExploTopBar(title = "Find People", subtitle = "Search travelers and add friends", onBack = onBack) }
@@ -88,28 +73,6 @@ fun FindFriendsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large
                 )
-            }
-
-            // Display Current User's Profile / Username Banner
-            currentUserProfile?.let { myProf ->
-                item {
-                    ExploCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(Dimens.SpaceMd),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
-                        ) {
-                            ExploAvatar(emoji = myProf.safeAvatarEmoji(), size = 44.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Your Profile Username", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Text("@${myProf.username.ifBlank { "traveler" }} (${myProf.displayName.ifBlank { "Traveler" }})", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            }
-                        }
-                    }
-                }
             }
 
             msg?.let {

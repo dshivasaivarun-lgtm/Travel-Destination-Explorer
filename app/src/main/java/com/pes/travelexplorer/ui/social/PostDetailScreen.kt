@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
@@ -76,6 +77,15 @@ class PostDetailViewModel(
         }
     }
 
+    fun deletePost(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            repository.deletePost(postId).fold(
+                onSuccess = { onDeleted() },
+                onFailure = { _message.value = "Could not delete the post. Please try again." }
+            )
+        }
+    }
+
     fun loadPostAndComments() {
         viewModelScope.launch {
             _loading.value = true
@@ -121,6 +131,7 @@ fun PostDetailScreen(
     var commentText by remember { mutableStateOf("") }
     val message by viewModel.message.collectAsState()
     var choosingAudience by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         topBar = { ExploTopBar(title = "Post Discussion", onBack = onBack) },
@@ -191,7 +202,12 @@ fun PostDetailScreen(
 
                 if (p.authorUid == viewModel.currentUid) {
                     item {
-                        OutlinedButton(onClick = { choosingAudience = true }) { Text("Change audience") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+                            OutlinedButton(onClick = { choosingAudience = true }) { Text("Change audience") }
+                            TextButton(onClick = { confirmDelete = true }) {
+                                Text("Delete post", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
 
@@ -223,6 +239,19 @@ fun PostDetailScreen(
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        ExploConfirmDialog(
+            title = "Delete post?",
+            message = "Your post will be permanently removed.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                confirmDelete = false
+                viewModel.deletePost(onBack)
+            },
+            onDismiss = { confirmDelete = false }
+        )
     }
 
     val shown = post

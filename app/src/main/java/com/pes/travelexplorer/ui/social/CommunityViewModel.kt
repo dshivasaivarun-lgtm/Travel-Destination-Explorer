@@ -27,10 +27,6 @@ class CommunityViewModel(
     private val _preselectedAudience = MutableStateFlow<String?>(null)
     val preselectedAudience: StateFlow<String?> = _preselectedAudience.asStateFlow()
 
-    init {
-        loadPosts()
-    }
-
     fun loadPreselectedAudience() {
         viewModelScope.launch {
             // If it cannot be read, start on the narrower shared audience.

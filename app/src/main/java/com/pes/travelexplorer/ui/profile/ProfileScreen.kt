@@ -1,8 +1,5 @@
 package com.pes.travelexplorer.ui.profile
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +21,7 @@ import com.pes.travelexplorer.data.local.JournalEntity
 import com.pes.travelexplorer.data.local.TripEntity
 import com.pes.travelexplorer.data.local.WishlistEntity
 import com.pes.travelexplorer.data.model.DestinationReview
+import com.pes.travelexplorer.data.model.SocialPost
 import com.pes.travelexplorer.data.model.UserProfile
 import com.pes.travelexplorer.data.repository.SocialRepository
 import com.pes.travelexplorer.ui.components.EmojiPickerModal
@@ -35,15 +33,15 @@ import com.pes.travelexplorer.ui.theme.Dimens
 import com.pes.travelexplorer.ui.theme.RatingGold
 import com.pes.travelexplorer.ui.components.ExploSectionHeader
 import com.pes.travelexplorer.ui.components.ExploStatCard
+import com.pes.travelexplorer.ui.social.PostCard
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(
     visitedList: List<JournalEntity> = emptyList(),
     wishlist: List<WishlistEntity> = emptyList(),
     trips: List<TripEntity> = emptyList(),
-    onOpenCountryExplorer: (String, String) -> Unit = { _, _ -> },
+    onOpenPost: (String) -> Unit = {},
     onEditProfile: () -> Unit = {},
     onSignIn: () -> Unit = {},
     onLogout: () -> Unit = {},
@@ -83,12 +81,27 @@ fun ProfileScreen(
         }
     }
 
-    var showCountryPicker by remember { mutableStateOf(false) }
+    // Null while loading.
+    var myPosts by remember { mutableStateOf<List<SocialPost>?>(null) }
+    var postsFailed by remember { mutableStateOf(false) }
+    var postsAttempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(currentUser?.uid, postsAttempt) {
+        val uid = currentUser?.uid
+        if (uid != null && !isGuest) {
+            postsFailed = false
+            repository.getUserPosts(uid).fold(
+                onSuccess = { myPosts = it },
+                onFailure = { postsFailed = true }
+            )
+        }
+    }
+
+    var postPendingDelete by remember { mutableStateOf<String?>(null) }
+    var postDeleteError by remember { mutableStateOf<String?>(null) }
+
     var showEmojiPicker by remember { mutableStateOf(false) }
     var showMyReviewsDialog by remember { mutableStateOf(false) }
     var myReviews by remember { mutableStateOf<List<DestinationReview>>(emptyList()) }
-    var customCode by remember { mutableStateOf("IN") }
-    var customName by remember { mutableStateOf("India") }
     var showLogoutConfirmation by remember { mutableStateOf(false) }
     var reviewPendingDelete by remember { mutableStateOf<String?>(null) }
 
@@ -313,54 +326,29 @@ fun ProfileScreen(
 
             explorationProgress()
 
-            // Country Explorer Button
-            Button(
-                onClick = { showCountryPicker = !showCountryPicker },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Icon(imageVector = Icons.Default.Map, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Explore Country States & Cities", fontWeight = FontWeight.Bold)
-            }
-
-            // Quick Selection for Demo/Testing State Explorer
-            if (showCountryPicker) {
-                val bringIntoView = remember { BringIntoViewRequester() }
-                LaunchedEffect(Unit) { bringIntoView.bringIntoView() }
-                ExploCard(modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Select Country to Explore States", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        
-                        OutlinedTextField(
-                            value = customCode,
-                            onValueChange = { customCode = it.uppercase() },
-                            label = { Text("Country Code (e.g. IN, US, FR)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        OutlinedTextField(
-                            value = customName,
-                            onValueChange = { customName = it },
-                            label = { Text("Country Name (e.g. India)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Button(
-                            onClick = {
-                                showCountryPicker = false
-                                onOpenCountryExplorer(customCode, customName)
-                            },
-                            enabled = customCode.isNotBlank() && customName.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Open Explorer")
+            if (!isGuest) {
+                ExploSectionHeader(title = "My Posts", subtitle = "Travel stories you have shared.")
+                val posts = myPosts
+                postDeleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                when {
+                    postsFailed -> {
+                        Text("Couldn't load your posts.", style = MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(onClick = { postsAttempt++ }) { Text("Try again") }
+                    }
+                    posts == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    posts.isEmpty() -> Text(
+                        "You haven't shared any posts yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    else -> posts.forEach { post ->
+                        key(post.postId) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                PostCard(post, onClick = { onOpenPost(post.postId) })
+                                TextButton(onClick = { postPendingDelete = post.postId }) {
+                                    Text("Delete post", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                 }
@@ -459,6 +447,25 @@ fun ProfileScreen(
                     userProfile = userProfile?.copy(avatarEmoji = newEmoji) ?: UserProfile(avatarEmoji = newEmoji)
                 }
             }
+        )
+    }
+
+    postPendingDelete?.let { postId ->
+        ExploConfirmDialog(
+            title = "Delete post?",
+            message = "Your post will be permanently removed.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                postPendingDelete = null
+                postDeleteError = null
+                scope.launch {
+                    repository.deletePost(postId).fold(
+                        onSuccess = { myPosts = myPosts?.filterNot { it.postId == postId } },
+                        onFailure = { postDeleteError = "Couldn't delete the post. Please try again." }
+                    )
+                }
+            },
+            onDismiss = { postPendingDelete = null }
         )
     }
 
