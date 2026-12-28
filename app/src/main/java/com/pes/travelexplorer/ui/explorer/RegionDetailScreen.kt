@@ -171,9 +171,10 @@ fun RegionDetailScreen(
             places = state.places,
             onAddPlace = { openPlace(0) },
             onDismiss = { showReviewForm = false },
-            onSave = { rating, text, tips ->
-                viewModel.saveReview(countryName, rating, text, tips)
-                showReviewForm = false
+            onSave = { rating, text, tips, onError ->
+                viewModel.saveReview(countryName, rating, text, tips) { error ->
+                    if (error == null) showReviewForm = false else onError(error)
+                }
             }
         )
     }
@@ -185,9 +186,10 @@ fun RegionDetailScreen(
             citySuggestions = state.citySuggestions,
             onNeedCities = viewModel::loadCitySuggestions,
             onDismiss = { showPlaceForm = false },
-            onSave = {
-                viewModel.savePlace(it)
-                showPlaceForm = false
+            onSave = { place, onError ->
+                viewModel.savePlace(place) { error ->
+                    if (error == null) showPlaceForm = false else onError(error)
+                }
             }
         )
     }
@@ -326,15 +328,25 @@ private fun ReviewForm(
     places: List<RegionPlaceEntity>,
     onAddPlace: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (rating: Int, text: String, tips: String) -> Unit
+    onSave: (rating: Int, text: String, tips: String, onError: (String) -> Unit) -> Unit
 ) {
     var rating by rememberSaveable { mutableIntStateOf(existing?.rating ?: 0) }
     var text by rememberSaveable { mutableStateOf(existing?.reviewText.orEmpty()) }
     var tips by rememberSaveable { mutableStateOf(existing?.travelTips.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+
+    val changed = rating != (existing?.rating ?: 0) || text != existing?.reviewText.orEmpty() ||
+        tips != existing?.travelTips.orEmpty()
+    val requestClose = {
+        if (!saving) {
+            if (changed) confirmDiscard = true else onDismiss()
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestClose,
         title = { Text("Review of $regionName") },
         text = {
             Column(
@@ -358,13 +370,32 @@ private fun ReviewForm(
             }
         },
         confirmButton = {
-            Button(onClick = {
+            Button(enabled = !saving, onClick = {
                 error = RegionValidation.reviewError(rating, text, tips)
-                if (error == null) onSave(rating, text, tips)
+                if (error == null) {
+                    saving = true
+                    onSave(rating, text, tips) {
+                        saving = false
+                        error = it
+                    }
+                }
             }) { Text("Save review") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = requestClose, enabled = !saving) { Text("Cancel") } }
     )
+    if (confirmDiscard) {
+        ExploConfirmDialog(
+            title = "Discard changes?",
+            message = "What you have written will not be saved.",
+            confirmLabel = "Discard",
+            dismissLabel = "Keep writing",
+            onConfirm = {
+                confirmDiscard = false
+                onDismiss()
+            },
+            onDismiss = { confirmDiscard = false }
+        )
+    }
 }
 
 @Composable
@@ -395,7 +426,7 @@ private fun PlaceForm(
     citySuggestions: List<String>,
     onNeedCities: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (RegionPlaceEntity) -> Unit
+    onSave: (RegionPlaceEntity, onError: (String) -> Unit) -> Unit
 ) {
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var category by rememberSaveable { mutableStateOf(existing?.category ?: PlaceCategory.all.first()) }
@@ -404,11 +435,23 @@ private fun PlaceForm(
     var rating by rememberSaveable { mutableIntStateOf(existing?.rating ?: 0) }
     var notes by rememberSaveable { mutableStateOf(existing?.notes.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+
+    val changed = name != existing?.name.orEmpty() ||
+        category != (existing?.category ?: PlaceCategory.all.first()) ||
+        description != existing?.description.orEmpty() || date != existing?.visitDate.orEmpty() ||
+        rating != (existing?.rating ?: 0) || notes != existing?.notes.orEmpty()
+    val requestClose = {
+        if (!saving) {
+            if (changed) confirmDiscard = true else onDismiss()
+        }
+    }
 
     if (category == "City") LaunchedEffect(Unit) { onNeedCities() }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestClose,
         title = { Text(if (existing == null) "Add place" else "Edit place") },
         text = {
             Column(
@@ -444,6 +487,7 @@ private fun PlaceForm(
         confirmButton = {
             Button(
                 modifier = Modifier.heightIn(min = Dimens.TouchTarget),
+                enabled = !saving,
                 onClick = {
                     val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                     val duplicate = places.any {
@@ -453,6 +497,7 @@ private fun PlaceForm(
                     error = RegionValidation.placeError(name, category, date.trim(), rating, today)
                         ?: if (duplicate) "You already added this place." else null
                     if (error == null) {
+                        saving = true
                         onSave(
                             RegionPlaceEntity(
                                 id = existing?.id ?: 0,
@@ -461,11 +506,27 @@ private fun PlaceForm(
                                 description = description, visitDate = date.trim(), rating = rating, notes = notes,
                                 createdAt = existing?.createdAt ?: System.currentTimeMillis()
                             )
-                        )
+                        ) {
+                            saving = false
+                            error = it
+                        }
                     }
                 }
             ) { Text("Save place") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = requestClose, enabled = !saving) { Text("Cancel") } }
     )
+    if (confirmDiscard) {
+        ExploConfirmDialog(
+            title = "Discard changes?",
+            message = "What you have written will not be saved.",
+            confirmLabel = "Discard",
+            dismissLabel = "Keep writing",
+            onConfirm = {
+                confirmDiscard = false
+                onDismiss()
+            },
+            onDismiss = { confirmDiscard = false }
+        )
+    }
 }

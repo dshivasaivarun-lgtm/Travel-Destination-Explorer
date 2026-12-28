@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private const val SAVE_FAILED = "Could not save your changes. Please try again."
+
 data class RegionDetailState(
     val loading: Boolean = true,
     val region: AdministrativeDivision? = null,
@@ -124,18 +126,41 @@ class RegionDetailViewModel(
         else travel.upsertStateStatus(countryCode, regionId, name, status)
     }
 
-    fun saveReview(countryName: String, rating: Int, text: String, tips: String) = change {
-        val name = _state.value.region?.name ?: _state.value.review?.regionName ?: return@change
-        journal?.saveReview(countryCode, countryName, regionId, name, rating, text, tips, _state.value.review)
-    }
+    /** [onResult] gets null when saved, otherwise why it was not, so the form can stay open. */
+    fun saveReview(countryName: String, rating: Int, text: String, tips: String, onResult: (String?) -> Unit) =
+        save(onResult) {
+            val name = _state.value.region?.name ?: _state.value.review?.regionName
+            val repository = journal
+            if (name == null || repository == null) {
+                SAVE_FAILED
+            } else {
+                repository.saveReview(countryCode, countryName, regionId, name, rating, text, tips, _state.value.review)
+                null
+            }
+        }
 
     fun deleteReview() = change { journal?.deleteReview(countryCode, regionId) }
 
     /** [place] with id 0 is new. */
-    fun savePlace(place: RegionPlaceEntity) = change {
+    fun savePlace(place: RegionPlaceEntity, onResult: (String?) -> Unit) = save(onResult) {
         val saved = journal?.savePlace(place.copy(countryCode = countryCode, regionId = regionId))
-        if (saved == false) {
-            _state.update { it.copy(message = "\"${place.name.trim()}\" is already in this region's ${place.category} places.") }
+        when (saved) {
+            null -> SAVE_FAILED
+            false -> "\"${place.name.trim()}\" is already in this region's ${place.category} places."
+            else -> null
+        }
+    }
+
+    private fun save(onResult: (String?) -> Unit, block: suspend () -> String?) {
+        viewModelScope.launch {
+            val error = try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                SAVE_FAILED
+            }
+            onResult(error)
         }
     }
 
@@ -150,7 +175,7 @@ class RegionDetailViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _state.update { it.copy(message = "Could not save your changes. Please try again.") }
+                _state.update { it.copy(message = SAVE_FAILED) }
             }
         }
     }

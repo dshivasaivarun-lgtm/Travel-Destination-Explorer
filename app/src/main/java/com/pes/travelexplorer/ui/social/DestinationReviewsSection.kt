@@ -1,5 +1,7 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import com.google.gson.Gson
@@ -86,7 +88,7 @@ fun DestinationReviewsSection(
         refreshReviews()
     }
 
-    // The form survives rotation; a null value means it is closed.
+    // A null value means the form is closed.
     var form by rememberSaveable(stateSaver = reviewFormSaver) {
         mutableStateOf(if (initialOpenReview) ReviewFormData() else null)
     }
@@ -94,6 +96,14 @@ fun DestinationReviewsSection(
         mutableStateOf(if (initialOpenReview) ReviewFormData() else null)
     }
     var submitError by remember { mutableStateOf<String?>(null) }
+
+    // The form belongs to this list item, so keep the item alive while the form is open,
+    // even if a resize or rotation moves it off screen.
+    val pinnable = LocalPinnableContainer.current
+    DisposableEffect(pinnable, form != null) {
+        val handle = if (form != null) pinnable?.pin() else null
+        onDispose { handle?.release() }
+    }
 
     fun openForm(data: ReviewFormData) {
         notice = null

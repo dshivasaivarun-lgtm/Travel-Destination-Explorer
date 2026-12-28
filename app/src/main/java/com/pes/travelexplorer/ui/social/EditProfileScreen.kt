@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import com.pes.travelexplorer.data.model.normalizedProfileVisibility
@@ -130,10 +131,10 @@ fun EditProfileScreen(
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
 
-    var displayName by remember(dName) { mutableStateOf(dName) }
-    var bio by remember(bioVal) { mutableStateOf(bioVal) }
-    var homeCity by remember(cityVal) { mutableStateOf(cityVal) }
-    var travelStyle by remember(styleVal) { mutableStateOf(styleVal) }
+    var displayName by rememberSaveable(dName) { mutableStateOf(dName) }
+    var bio by rememberSaveable(bioVal) { mutableStateOf(bioVal) }
+    var homeCity by rememberSaveable(cityVal) { mutableStateOf(cityVal) }
+    var travelStyle by rememberSaveable(styleVal) { mutableStateOf(styleVal) }
     LaunchedEffect(Unit) { viewModel.refreshVisibility() }
 
     Scaffold(
