@@ -1,6 +1,5 @@
 package com.pes.travelexplorer.data.repository
 
-import com.pes.travelexplorer.BuildConfig
 import com.pes.travelexplorer.data.model.Country
 import com.pes.travelexplorer.data.remote.CountryApi
 import com.pes.travelexplorer.data.remote.RetrofitClient
@@ -10,11 +9,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
-class CountryRepository(private val api: CountryApi = RetrofitClient.api,
-    private val hasApiKey: () -> Boolean = { BuildConfig.API_KEY.isNotBlank() }) {
+class CountryRepository(
+    private val api: CountryApi = RetrofitClient.api,
+    private val hasApiKey: () -> Boolean = { true }
+) {
     private suspend fun <T> request(block: suspend () -> T): Result<T> = withContext(Dispatchers.IO) {
         try {
-            check(hasApiKey()) { "Country service is not configured." }
             Result.success(block())
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { Result.failure(e) }

@@ -1,17 +1,18 @@
-
 package com.pes.travelexplorer.ui.trips
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pes.travelexplorer.data.local.TripEntity
+import com.pes.travelexplorer.data.local.TripItineraryEntity
 import com.pes.travelexplorer.data.repository.TripRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 class TripsViewModel(
     private val repository: TripRepository
@@ -24,7 +25,6 @@ class TripsViewModel(
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { _error.value = "storage" }
     }
-
 
     // Observe all trips
     val trips: StateFlow<List<TripEntity>> =
@@ -69,6 +69,23 @@ class TripsViewModel(
     fun deleteAllTrips() {
         viewModelScope.launch {
             safely { repository.deleteAllTrips() }
+        }
+    }
+
+    // Daily Itinerary
+    fun getItineraryForTrip(tripId: Int): Flow<List<TripItineraryEntity>> {
+        return repository.getItineraryForTrip(tripId)
+    }
+
+    fun addItineraryItem(item: TripItineraryEntity) {
+        viewModelScope.launch {
+            safely { repository.insertItineraryItem(item) }
+        }
+    }
+
+    fun deleteItineraryItem(item: TripItineraryEntity) {
+        viewModelScope.launch {
+            safely { repository.deleteItineraryItem(item) }
         }
     }
 

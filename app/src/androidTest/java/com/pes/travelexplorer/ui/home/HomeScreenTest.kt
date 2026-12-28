@@ -26,7 +26,7 @@ class HomeScreenTest {
         var selected: String? = null
         compose.setContent {
             TravelExplorerTheme {
-                HomeContent(HomeUiState.Content(countries), { selected = it }, {})
+                HomeContent(state = HomeUiState.Content(countries), onCountryClick = { selected = it }, onRetry = {})
             }
         }
         compose.onNodeWithText("Search by country name").performTextInput("iNd")
@@ -37,7 +37,7 @@ class HomeScreenTest {
         compose.onNodeWithText("Reset filters").performClick()
         compose.onNodeWithText("India").performClick()
         compose.runOnIdle { assertEquals("IND", selected) }
-        compose.onNodeWithText("Search by country name").performTextInput("asia")
+        compose.onNodeWithText("Search by country name").performTextInput("Asia")
         compose.onNodeWithText("No countries match your search and region.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear search").performClick()
         compose.onNodeWithText("India").assertIsDisplayed()
@@ -47,7 +47,7 @@ class HomeScreenTest {
         val state = mutableStateOf<HomeUiState>(HomeUiState.Loading)
         var retries = 0
         compose.setContent {
-            TravelExplorerTheme { HomeContent(state.value, {}, { retries++ }) }
+            TravelExplorerTheme { HomeContent(state.value, onCountryClick = {}, onRetry = { retries++ }) }
         }
         compose.onNodeWithText("Loading countries…").assertIsDisplayed()
         compose.runOnIdle { state.value = HomeUiState.Error }
@@ -64,7 +64,7 @@ class HomeScreenTest {
     @Test fun filtersSurviveSavedStateRestoration() {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            TravelExplorerTheme { HomeContent(HomeUiState.Content(countries), {}, {}) }
+            TravelExplorerTheme { HomeContent(HomeUiState.Content(countries), onCountryClick = {}, onRetry = {}) }
         }
         compose.onNodeWithText("Search by country name").performTextInput("ind")
         compose.onNode(hasText("Asia") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
@@ -78,7 +78,7 @@ class HomeScreenTest {
         var selected: String? = null
         compose.setContent {
             TravelExplorerTheme {
-                HomeContent(HomeUiState.Content(listOf(country(null, null, null))), { selected = it }, {})
+                HomeContent(HomeUiState.Content(listOf(country(null, null, null))), onCountryClick = { selected = it }, onRetry = {})
             }
         }
         compose.onNodeWithText("Unknown country").assertIsDisplayed()
@@ -99,7 +99,7 @@ class HomeScreenTest {
             }
         }
         compose.setContent {
-            TravelExplorerTheme { HomeScreen({}, viewModel) }
+            TravelExplorerTheme { HomeScreen(onCountryClick = {}, viewModel = viewModel) }
         }
         compose.onNodeWithText("Retry").performClick()
         compose.onNodeWithText("India").assertIsDisplayed()

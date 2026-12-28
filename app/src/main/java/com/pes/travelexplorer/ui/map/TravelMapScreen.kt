@@ -48,28 +48,28 @@ fun TravelMapScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Tourist Attractions on Map - $cityName · ${radiusMeters / 1000} km") },
+                title = { Text("Tourist Attractions on Map - $cityName · ${radiusMeters / 1000} km", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
         bottomBar = {
             Surface(
-                tonalElevation = 4.dp,
+                tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = "© OpenStreetMap contributors",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.padding(8.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
@@ -88,11 +88,21 @@ fun TravelMapScreen(
             )
 
             if (uiState is TravelMapUiState.Success && places.isEmpty()) {
-                Text(
-                    text = "No matching tourist attractions found.",
-                    modifier = Modifier.align(Alignment.TopCenter).padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(16.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp
+                ) {
+                    Text(
+                        text = "No matching tourist attractions found.",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             when (val state = uiState) {
@@ -102,6 +112,7 @@ fun TravelMapScreen(
                             .align(Alignment.TopCenter)
                             .padding(top = 16.dp),
                         shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
                         tonalElevation = 6.dp
                     ) {
                         Row(
@@ -245,6 +256,7 @@ fun PlaceDetailBottomSheetContent(place: TouristPlace) {
                     text = place.category,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
@@ -265,7 +277,7 @@ fun PlaceDetailBottomSheetContent(place: TouristPlace) {
         Text(
             text = "Coordinates: ${String.format(Locale.US, "%.4f", place.latitude)}, ${String.format(Locale.US, "%.4f", place.longitude)}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Spacer(modifier = Modifier.height(16.dp))

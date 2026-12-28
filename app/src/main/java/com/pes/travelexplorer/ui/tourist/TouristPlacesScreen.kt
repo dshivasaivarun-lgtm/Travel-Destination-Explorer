@@ -3,6 +3,8 @@ package com.pes.travelexplorer.ui.tourist
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Map
@@ -15,6 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pes.travelexplorer.data.model.TouristPlace
+import com.pes.travelexplorer.ui.components.ExploCard
+import com.pes.travelexplorer.ui.social.DestinationReviewsSection
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,7 +42,7 @@ fun TouristPlacesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Tourist Attractions in $cityName") },
+                title = { Text("Tourist Attractions in $cityName", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -46,12 +50,12 @@ fun TouristPlacesScreen(
                 },
                 actions = {
                     IconButton(onClick = { onViewOnMapClick(cityName, latitude, longitude, radiusMeters, searchQuery) }) {
-                        Icon(imageVector = Icons.Default.Map, contentDescription = "Places on Map")
+                        Icon(imageVector = Icons.Default.Map, contentDescription = "Places on Map", tint = MaterialTheme.colorScheme.primary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
@@ -63,7 +67,7 @@ fun TouristPlacesScreen(
                 Text(
                     text = "Data © OpenStreetMap contributors (ODbL)",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
@@ -81,8 +85,9 @@ fun TouristPlacesScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Search tourist attractions...") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search") },
-                singleLine = true
+                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -92,12 +97,20 @@ fun TouristPlacesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Radius:", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Radius:", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                 listOf(3000 to "3 km", 5000 to "5 km", 10000 to "10 km").forEach { (rad, label) ->
+                    val isSelected = radiusMeters == rad
                     FilterChip(
-                        selected = radiusMeters == rad,
+                        selected = isSelected,
                         onClick = { radiusMeters = rad },
-                        label = { Text(label) }
+                        label = { Text(label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     )
                 }
             }
@@ -123,24 +136,36 @@ fun TouristPlacesScreen(
                 }
                 is TouristPlacesUiState.Empty -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(text = "No tourist attractions found within this radius.")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = "No tourist attractions found within this radius.")
+                            Spacer(modifier = Modifier.height(16.dp))
+                            DestinationReviewsSection(
+                                destinationId = "tourist_overview_$cityName",
+                                destinationName = "Attractions in $cityName",
+                                countryCode = "IN",
+                                destinationType = "ATTRACTION"
+                            )
+                        }
                     }
                 }
                 is TouristPlacesUiState.Success -> {
                     val filtered = filterNearbyPlaces(state.places, searchQuery)
 
-                    if (filtered.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(text = "No matching tourist attractions found.")
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filtered) { place ->
+                            TouristPlaceCard(place = place)
                         }
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(filtered) { place ->
-                                TouristPlaceCard(place = place)
-                            }
+                        item {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            DestinationReviewsSection(
+                                destinationId = "tourist_overview_$cityName",
+                                destinationName = "Attractions in $cityName",
+                                countryCode = "IN",
+                                destinationType = "ATTRACTION"
+                            )
                         }
                     }
                 }
@@ -151,10 +176,7 @@ fun TouristPlacesScreen(
 
 @Composable
 fun TouristPlaceCard(place: TouristPlace) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
+    ExploCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .padding(16.dp)
@@ -170,17 +192,19 @@ fun TouristPlaceCard(place: TouristPlace) {
                     text = place.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.small
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         text = place.category,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -188,7 +212,8 @@ fun TouristPlaceCard(place: TouristPlace) {
             if (!place.address.isNullOrBlank()) {
                 Text(
                     text = "📍 ${place.address}",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -196,7 +221,7 @@ fun TouristPlaceCard(place: TouristPlace) {
                 Text(
                     text = "🕒 Hours: ${place.openingHours}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -211,7 +236,7 @@ fun TouristPlaceCard(place: TouristPlace) {
             Text(
                 text = "Coordinates: ${String.format(Locale.US, "%.4f", place.latitude)}, ${String.format(Locale.US, "%.4f", place.longitude)}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline
+                color = MaterialTheme.colorScheme.secondary
             )
         }
     }

@@ -17,6 +17,7 @@ object DestinationPhotos {
         DestinationPhotoInfo("CHE", "Klein Matterhorn, Zermatt", "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a2/Klein_Matterhorn_-_Zermatt_-_Switzerland_-_2005_-_04.jpg/960px-Klein_Matterhorn_-_Zermatt_-_Switzerland_-_2005_-_04.jpg", "https://commons.wikimedia.org/wiki/File:Klein_Matterhorn_-_Zermatt_-_Switzerland_-_2005_-_04.jpg", "Sikander Iqbal", "Public domain", ""),
         DestinationPhotoInfo("THA", "Wat Arun, Bangkok", "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/cf/Wat_Arun_Bangkok.jpg/960px-Wat_Arun_Bangkok.jpg", "https://commons.wikimedia.org/wiki/File:Wat_Arun_Bangkok.jpg", "Cun Cun", "CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0"),
         DestinationPhotoInfo("IDN", "Borobudur temple", "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8c/Borobudur-Nothwest-view.jpg/960px-Borobudur-Nothwest-view.jpg", "https://commons.wikimedia.org/wiki/File:Borobudur-Nothwest-view.jpg", "Gunawan Kartapranata", "Public domain", ""),
+        DestinationPhotoInfo("AFG", "Blue Mosque, Mazar-i-Sharif", "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/87/Mazar-i-Sharif_Shrine_2009.jpg/960px-Mazar-i-Sharif_Shrine_2009.jpg", "https://commons.wikimedia.org/wiki/File:Mazar-i-Sharif_Shrine_2009.jpg", "Jamaludin", "CC BY 3.0", "https://creativecommons.org/licenses/by/3.0")
     )
     fun find(code: String?): DestinationPhotoInfo? = all.firstOrNull { it.code.equals(code, true) }
 }

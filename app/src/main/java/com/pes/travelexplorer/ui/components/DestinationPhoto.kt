@@ -6,7 +6,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
@@ -15,7 +14,6 @@ import com.bumptech.glide.integration.compose.placeholder
 import com.pes.travelexplorer.R
 import com.pes.travelexplorer.data.photos.DestinationPhotoInfo
 import com.pes.travelexplorer.data.repository.DestinationPhotoRepository
-import com.pes.travelexplorer.utils.TravelIntents
 
 sealed interface DestinationPhotoUiState {
     object Loading : DestinationPhotoUiState
@@ -57,7 +55,7 @@ fun DestinationPhoto(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (showCredits) 210.dp else 130.dp),
+                    .height(200.dp),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -65,53 +63,33 @@ fun DestinationPhoto(
         }
         is DestinationPhotoUiState.Unavailable -> {
             if (showCredits) {
-                PhotoUnavailable(showCredits = true)
+                PhotoUnavailable()
             }
         }
         is DestinationPhotoUiState.Success -> {
             val photo = state.photo
-            val context = LocalContext.current
-            Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth()) {
                 GlideImage(
                     model = photo.imageUrl,
                     contentDescription = photo.caption,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (showCredits) 210.dp else 130.dp),
+                        .height(200.dp),
                     contentScale = ContentScale.Crop,
                     loading = placeholder(android.R.drawable.ic_menu_gallery),
-                    failure = placeholder { PhotoUnavailable(showCredits) }
+                    failure = placeholder { PhotoUnavailable() }
                 )
-                Text(
-                    text = stringResource(R.string.featured_photo, photo.caption),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-                if (showCredits) {
-                    if (photo.author.isNotBlank()) {
-                        Text(
-                            text = stringResource(R.string.photo_credit, photo.author, photo.license),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
-                    if (photo.sourceUrl.isNotBlank()) {
-                        TextButton(onClick = { TravelIntents.openWebsite(context, photo.sourceUrl) }) {
-                            Text(stringResource(R.string.photo_source))
-                        }
-                    }
-                }
             }
         }
     }
 }
 
 @Composable
-private fun PhotoUnavailable(showCredits: Boolean) {
+private fun PhotoUnavailable() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (showCredits) 210.dp else 130.dp),
+            .height(200.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(stringResource(R.string.photo_unavailable), style = MaterialTheme.typography.bodyMedium)

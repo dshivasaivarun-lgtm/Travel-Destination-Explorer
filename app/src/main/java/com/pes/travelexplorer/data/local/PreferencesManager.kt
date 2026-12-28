@@ -1,4 +1,3 @@
-
 package com.pes.travelexplorer.data.local
 
 import android.content.Context
@@ -33,9 +32,25 @@ class PreferencesManager(context: Context) {
     fun isDarkModeEnabled(): Boolean {
         return preferences.getBoolean("dark_mode", false)
     }
+
     fun saveRegion(region: String) {
         preferences.edit().putString("explore_region", region).apply()
     }
 
     fun getRegion(): String = preferences.getString("explore_region", "All") ?: "All"
+
+    fun addRecentlyViewed(cca3: String) {
+        if (cca3.isBlank()) return
+        val current = getRecentlyViewed().toMutableList()
+        current.remove(cca3)
+        current.add(0, cca3)
+        val trimmed = current.take(10).joinToString(",")
+        preferences.edit().putString("recently_viewed", trimmed).apply()
+    }
+
+    fun getRecentlyViewed(): List<String> {
+        val raw = preferences.getString("recently_viewed", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
 }

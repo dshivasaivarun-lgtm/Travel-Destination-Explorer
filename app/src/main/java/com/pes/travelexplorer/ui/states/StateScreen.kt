@@ -15,6 +15,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pes.travelexplorer.data.model.AdministrativeDivision
+import com.pes.travelexplorer.ui.components.ExploCard
+import com.pes.travelexplorer.ui.social.DestinationReviewsSection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,15 +36,15 @@ fun StateScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("States & Provinces ($countryCode)") },
+                title = { Text("States & Provinces ($countryCode)", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         }
@@ -58,8 +60,9 @@ fun StateScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Search states/provinces...") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search") },
-                singleLine = true
+                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -83,7 +86,16 @@ fun StateScreen(
                 }
                 is StateUiState.Empty -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(text = "No administrative divisions found for this country.")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = "No administrative divisions found for this country.")
+                            Spacer(modifier = Modifier.height(16.dp))
+                            DestinationReviewsSection(
+                                destinationId = "state_overview_$countryCode",
+                                destinationName = "Regions of $countryCode",
+                                countryCode = countryCode,
+                                destinationType = "STATE"
+                            )
+                        }
                     }
                 }
                 is StateUiState.Success -> {
@@ -91,21 +103,24 @@ fun StateScreen(
                         it.name?.contains(searchQuery, ignoreCase = true) == true
                     }
 
-                    if (filteredStates.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(text = "No matching states found.")
-                        }
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(filteredStates) { div ->
-                                StateItemCard(division = div) {
-                                    val adminId = div.id ?: div.code ?: div.name ?: ""
-                                    onStateClick(adminId, div.name ?: "State")
-                                }
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredStates) { div ->
+                            StateItemCard(division = div) {
+                                val adminId = div.id ?: div.code ?: div.name ?: ""
+                                onStateClick(adminId, div.name ?: "State")
                             }
+                        }
+                        item {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            DestinationReviewsSection(
+                                destinationId = "state_overview_$countryCode",
+                                destinationName = "Regions of $countryCode",
+                                countryCode = countryCode,
+                                destinationType = "STATE"
+                            )
                         }
                     }
                 }
@@ -116,11 +131,10 @@ fun StateScreen(
 
 @Composable
 fun StateItemCard(division: AdministrativeDivision, onClick: () -> Unit) {
-    Card(
+    ExploCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            .clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier
@@ -130,14 +144,15 @@ fun StateItemCard(division: AdministrativeDivision, onClick: () -> Unit) {
             Text(
                 text = division.name ?: "Unknown Division",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (!division.type.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Type: ${division.type}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }

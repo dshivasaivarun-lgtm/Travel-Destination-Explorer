@@ -1,11 +1,14 @@
-
 package com.pes.travelexplorer.ui.factory
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.pes.travelexplorer.data.local.AppDatabase
+import com.pes.travelexplorer.data.repository.JournalRepository
+import com.pes.travelexplorer.data.repository.StateTravelRepository
 import com.pes.travelexplorer.data.repository.TripRepository
 import com.pes.travelexplorer.data.repository.WishlistRepository
+import com.pes.travelexplorer.ui.explorer.CountryExplorerViewModel
+import com.pes.travelexplorer.ui.journal.JournalViewModel
 import com.pes.travelexplorer.ui.trips.TripsViewModel
 import com.pes.travelexplorer.ui.wishlist.WishlistViewModel
 
@@ -27,7 +30,19 @@ class AppViewModelFactory(
 
             modelClass.isAssignableFrom(TripsViewModel::class.java) -> {
                 TripsViewModel(
-                    TripRepository(database.tripDao())
+                    TripRepository(database.tripDao(), database.tripItineraryDao())
+                ) as T
+            }
+
+            modelClass.isAssignableFrom(JournalViewModel::class.java) -> {
+                JournalViewModel(
+                    JournalRepository(database.journalDao())
+                ) as T
+            }
+
+            modelClass.isAssignableFrom(CountryExplorerViewModel::class.java) -> {
+                CountryExplorerViewModel(
+                    stateTravelRepository = StateTravelRepository(database.stateTravelDao())
                 ) as T
             }
 

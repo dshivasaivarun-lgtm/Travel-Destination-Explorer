@@ -1,0 +1,75 @@
+package com.pes.travelexplorer.ui.social
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.pes.travelexplorer.data.model.SocialPost
+import com.pes.travelexplorer.data.repository.SocialRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class CommunityViewModel(
+    private val repository: SocialRepository = SocialRepository()
+) : ViewModel() {
+
+    private val _posts = MutableStateFlow<List<SocialPost>>(emptyList())
+    val posts: StateFlow<List<SocialPost>> = _posts.asStateFlow()
+
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    init {
+        loadPosts()
+    }
+
+    fun loadPosts() {
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            val res = repository.getPostsFeed()
+            res.fold(
+                onSuccess = { list ->
+                    _posts.value = list
+                },
+                onFailure = { err ->
+                    _error.value = err.localizedMessage ?: "Failed to load posts."
+                }
+            )
+            _loading.value = false
+        }
+    }
+
+    fun createPost(content: String, destinationName: String, country: String) {
+        if (content.isBlank() || destinationName.isBlank()) return
+        viewModelScope.launch {
+            _loading.value = true
+            val post = SocialPost(
+                content = content.trim(),
+                destinationName = destinationName.trim(),
+                country = country.trim()
+            )
+            val res = repository.createPost(post)
+            res.fold(
+                onSuccess = { loadPosts() },
+                onFailure = { err ->
+                    _error.value = err.localizedMessage ?: "Failed to create post."
+                    _loading.value = false
+                }
+            )
+        }
+    }
+
+    fun likePost(postId: String, liked: Boolean) {
+        viewModelScope.launch {
+            val res = if (liked) repository.unlikePost(postId) else repository.likePost(postId)
+            res.fold(
+                onSuccess = { loadPosts() },
+                onFailure = {}
+            )
+        }
+    }
+}

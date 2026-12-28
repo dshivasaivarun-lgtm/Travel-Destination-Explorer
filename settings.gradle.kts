@@ -24,4 +24,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "TravelExplorer"
 include(":app")
- 

@@ -16,6 +16,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pes.travelexplorer.data.model.City
+import com.pes.travelexplorer.ui.components.ExploCard
+import com.pes.travelexplorer.ui.social.DestinationReviewsSection
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -39,15 +41,15 @@ fun CityScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Cities in $stateName") },
+                title = { Text("Cities in $stateName", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         }
@@ -63,8 +65,9 @@ fun CityScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Search cities...") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search") },
-                singleLine = true
+                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -88,7 +91,16 @@ fun CityScreen(
                 }
                 is CityUiState.Empty -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(text = "No cities found for this administrative division.")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = "No cities found for this administrative division.")
+                            Spacer(modifier = Modifier.height(16.dp))
+                            DestinationReviewsSection(
+                                destinationId = "city_overview_${countryCode}_$admin1Id",
+                                destinationName = "Cities in $stateName",
+                                countryCode = countryCode,
+                                destinationType = "CITY"
+                            )
+                        }
                     }
                 }
                 is CityUiState.Success -> {
@@ -96,18 +108,21 @@ fun CityScreen(
                         it.name?.contains(searchQuery, ignoreCase = true) == true
                     }
 
-                    if (filteredCities.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(text = "No matching cities found.")
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredCities) { city ->
+                            CityItemCard(city = city, onTouristPlacesClick = onTouristPlacesClick)
                         }
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(filteredCities) { city ->
-                                CityItemCard(city = city, onTouristPlacesClick = onTouristPlacesClick)
-                            }
+                        item {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            DestinationReviewsSection(
+                                destinationId = "city_overview_${countryCode}_$admin1Id",
+                                destinationName = "Cities in $stateName",
+                                countryCode = countryCode,
+                                destinationType = "CITY"
+                            )
                         }
                     }
                 }
@@ -118,7 +133,7 @@ fun CityScreen(
 
 @Composable
 fun CityItemCard(city: City, onTouristPlacesClick: (String, Double, Double) -> Unit) {
-    Card(
+    ExploCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = city.latitude != null && city.longitude != null &&
@@ -126,8 +141,7 @@ fun CityItemCard(city: City, onTouristPlacesClick: (String, Double, Double) -> U
                 val lat = city.latitude ?: return@clickable
                 val lon = city.longitude ?: return@clickable
                 onTouristPlacesClick(city.name ?: "City", lat, lon)
-            },
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            }
     ) {
         Column(
             modifier = Modifier
@@ -138,21 +152,23 @@ fun CityItemCard(city: City, onTouristPlacesClick: (String, Double, Double) -> U
             Text(
                 text = city.name ?: "Unknown City",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (city.population != null) {
                 val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
                 val formattedPop = NumberFormat.getNumberInstance(locale).format(city.population)
                 Text(
                     text = "Population: $formattedPop",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (city.latitude != null && city.longitude != null) {
                 Text(
                     text = "Coordinates: ${String.format(Locale.US, "%.2f", city.latitude)}, ${String.format(Locale.US, "%.2f", city.longitude)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }

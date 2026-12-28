@@ -1,0 +1,118 @@
+package com.pes.travelexplorer.data.model
+
+object ProfileVisibility {
+    const val PUBLIC = "PUBLIC"
+    const val FRIENDS = "FRIENDS"
+    const val PRIVATE = "PRIVATE"
+}
+
+object FriendshipStatus {
+    const val NOT_FRIENDS = "NOT_FRIENDS"
+    const val REQUEST_SENT = "REQUEST_SENT"
+    const val REQUEST_RECEIVED = "REQUEST_RECEIVED"
+    const val FRIENDS = "FRIENDS"
+    const val BLOCKED = "BLOCKED"
+}
+
+data class UserProfile(
+    val uid: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val usernameLowercase: String = "",
+    val bio: String = "",
+    val homeCity: String = "",
+    val profileImageUrl: String = "",
+    val avatarEmoji: String = "🌍",
+    val travelInterests: List<String> = emptyList(),
+    val travelStyle: String = "",
+    val visibility: String = ProfileVisibility.PUBLIC,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val visitedCount: Int = 0,
+    val statesCount: Int = 0,
+    val friendCount: Int = 0,
+    val postCount: Int = 0,
+    val reviewCount: Int = 0,
+    val privacySettings: Map<String, Boolean> = mapOf("isPublicProfile" to true)
+) {
+    fun safeAvatarEmoji(): String = avatarEmoji.ifBlank { "🌍" }
+}
+
+data class FriendRequest(
+    val id: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val senderUsername: String = "",
+    val senderAvatarEmoji: String = "🌍",
+    val receiverUid: String = "",
+    val status: String = "PENDING", // PENDING, ACCEPTED, REJECTED, CANCELED
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class SocialPost(
+    val postId: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorUsername: String = "",
+    val authorAvatarEmoji: String = "🌍",
+    val content: String = "",
+    val destinationName: String = "",
+    val country: String = "",
+    val visibility: String = "PUBLIC", // PUBLIC, FRIENDS, PRIVATE
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val likeCount: Int = 0,
+    val commentCount: Int = 0
+)
+
+data class PostComment(
+    val commentId: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorUsername: String = "",
+    val authorAvatarEmoji: String = "🌍",
+    val text: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class DestinationReview(
+    val reviewId: String = "",
+    val destinationId: String = "",
+    val entityId: String = "",
+    val destinationType: String = "COUNTRY", // COUNTRY, STATE, CITY, ATTRACTION
+    val entityType: String = "COUNTRY",
+    val destinationName: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorUsername: String = "",
+    val authorAvatarEmoji: String = "🌍",
+    val rating: Int = 5,
+    val title: String = "",
+    val reviewText: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val likeCount: Int = 0
+)
+
+data class SocialNotification(
+    val notificationId: String = "",
+    val recipientUid: String = "",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val actorAvatarEmoji: String = "🌍",
+    val type: String = "", // FRIEND_REQUEST, FRIEND_ACCEPT, POST_LIKE, POST_COMMENT, REVIEW_LIKE
+    val relatedId: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val isRead: Boolean = false
+)
+
+data class UserReport(
+    val reportId: String = "",
+    val reporterUid: String = "",
+    val targetType: String = "", // POST, REVIEW, USER
+    val targetId: String = "",
+    val reason: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val status: String = "PENDING"
+)

@@ -1,6 +1,5 @@
 package com.pes.travelexplorer.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -9,35 +8,59 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+private val LightColorScheme = lightColorScheme(
+    primary = PrimaryOrange,
+    onPrimary = Color.White,
+    primaryContainer = LightOrange,
+    onPrimaryContainer = DarkOrange,
+    secondary = DarkOrange,
+    onSecondary = Color.White,
+    secondaryContainer = SecondaryBackground,
+    onSecondaryContainer = PrimaryText,
+    tertiary = SuccessGreen,
+    onTertiary = Color.White,
+    background = MainBackground,
+    onBackground = PrimaryText,
+    surface = CardBackground,
+    onSurface = PrimaryText,
+    surfaceVariant = SecondaryBackground,
+    onSurfaceVariant = SecondaryText,
+    outline = BorderDivider,
+    outlineVariant = BorderDivider,
+    error = ErrorRed,
+    onError = Color.White
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+private val DarkColorScheme = darkColorScheme(
+    primary = PrimaryOrange,
     onPrimary = Color.White,
-    onSecondary = Color.White,
+    primaryContainer = DarkOrange,
+    onPrimaryContainer = LightOrange,
+    secondary = LightOrange,
+    onSecondary = PrimaryText,
+    secondaryContainer = DarkThemeSecondarySurface,
+    onSecondaryContainer = DarkThemePrimaryText,
+    tertiary = SuccessGreen,
     onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    background = DarkThemeBackground,
+    onBackground = DarkThemePrimaryText,
+    surface = DarkThemeCard,
+    onSurface = DarkThemePrimaryText,
+    surfaceVariant = DarkThemeSecondarySurface,
+    onSurfaceVariant = DarkThemeSecondaryText,
+    outline = DarkThemeBorder,
+    outlineVariant = DarkThemeBorder,
+    error = ErrorRed,
+    onError = Color.White
 )
 
 @Composable
 fun TravelExplorerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false, // Always enforce our Orange + Grey identity
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -45,7 +68,6 @@ fun TravelExplorerTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }

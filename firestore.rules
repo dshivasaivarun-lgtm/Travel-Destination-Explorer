@@ -1,0 +1,426 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =====================================================
+    // HELPER FUNCTIONS
+    // =====================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isAuthenticated() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner(authorUid) {
+      return isAuthenticated() && request.auth.uid == authorUid;
+    }
+
+    function isFriend(userId) {
+      return isAuthenticated() &&
+        exists(
+          /databases/$(database)/documents/users/$(userId)/friends/$(request.auth.uid)
+        );
+    }
+
+    function isNotBlocked(userId) {
+      return !isAuthenticated() ||
+        (
+          !exists(
+            /databases/$(database)/documents/users/$(userId)/blockedUsers/$(request.auth.uid)
+          ) &&
+          !exists(
+            /databases/$(database)/documents/users/$(request.auth.uid)/blockedUsers/$(userId)
+          )
+        );
+    }
+
+    function canReadUserContent(authorUid) {
+      return isNotBlocked(authorUid) &&
+        (
+          isDocOwner(authorUid) ||
+          !exists(/databases/$(database)/documents/users/$(authorUid)) ||
+          get(/databases/$(database)/documents/users/$(authorUid)).data.visibility == 'PUBLIC' ||
+          (
+            get(/databases/$(database)/documents/users/$(authorUid)).data.visibility == null &&
+            get(/databases/$(database)/documents/users/$(authorUid)).data.privacySettings.isPublicProfile != false
+          ) ||
+          isFriend(authorUid)
+        );
+    }
+
+
+    // =====================================================
+    // 1. USERNAME RESERVATIONS
+    // =====================================================
+
+    match /usernames/{username} {
+
+      allow read: if true;
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['uid']) &&
+        request.resource.data.uid == request.auth.uid &&
+        !exists(
+          /databases/$(database)/documents/usernames/$(username)
+        );
+
+      allow update, delete: if false;
+    }
+
+
+    // =====================================================
+    // 2. USER PROFILES AND SUBCOLLECTIONS
+    // =====================================================
+
+    match /users/{userId} {
+
+      // User profile
+      allow read: if isNotBlocked(userId);
+
+      allow create: if isOwner(userId) &&
+        request.resource.data.keys().hasAll([
+          'uid',
+          'displayName',
+          'username',
+          'usernameLowercase'
+        ]) &&
+        request.resource.data.uid == userId;
+
+      allow update: if isOwner(userId) &&
+        request.resource.data.uid == resource.data.uid &&
+        (
+          !('usernameLowercase' in resource.data) ||
+          resource.data.usernameLowercase == '' ||
+          request.resource.data.usernameLowercase ==
+            resource.data.usernameLowercase
+        );
+
+      allow delete: if isOwner(userId);
+
+
+      // ---------------------------------------------
+      // Private personal data
+      // ---------------------------------------------
+
+      match /wishlist/{cca3} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /trips/{tripId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /travelJournal/{journalId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /stateTravel/{stateId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /myReviews/{reviewId} {
+        allow read, write: if isOwner(userId);
+      }
+
+
+      // ---------------------------------------------
+      // Friends
+      // ---------------------------------------------
+
+      match /friends/{friendUid} {
+
+        allow read: if isOwner(userId) ||
+          isFriend(userId);
+
+        allow create: if isAuthenticated() &&
+          (
+            (
+              request.auth.uid == userId &&
+              existsAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(friendUid + '_' + request.auth.uid)
+              ) &&
+              getAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(friendUid + '_' + request.auth.uid)
+              ).data.status == 'ACCEPTED'
+            )
+            ||
+            (
+              request.auth.uid == friendUid &&
+              existsAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(userId + '_' + request.auth.uid)
+              ) &&
+              getAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(userId + '_' + request.auth.uid)
+              ).data.status == 'ACCEPTED'
+            )
+          );
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId);
+      }
+
+
+      // ---------------------------------------------
+      // Friend requests
+      // ---------------------------------------------
+
+      match /friendRequests/{requestId} {
+
+        allow read: if isOwner(userId) ||
+          (
+            isAuthenticated() &&
+            resource.data.senderUid == request.auth.uid
+          );
+
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          request.resource.data.senderUid == request.auth.uid &&
+          request.resource.data.receiverUid == userId &&
+          request.resource.data.status == 'PENDING' &&
+          requestId == request.auth.uid + '_' + userId &&
+          request.auth.uid != userId &&
+          request.resource.data.keys().hasAll([
+            'id',
+            'senderUid',
+            'receiverUid',
+            'status'
+          ]) &&
+          isNotBlocked(userId);
+
+        allow update: if
+          (
+            isOwner(userId) &&
+            resource.data.receiverUid == userId &&
+            resource.data.status == 'PENDING' &&
+            request.resource.data.status in [
+              'ACCEPTED',
+              'REJECTED'
+            ] &&
+            request.resource.data.senderUid ==
+              resource.data.senderUid &&
+            request.resource.data.receiverUid ==
+              resource.data.receiverUid &&
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          )
+
+          ||
+
+          (
+            isAuthenticated() &&
+            resource.data.senderUid == request.auth.uid &&
+            resource.data.status == 'PENDING' &&
+            request.resource.data.status == 'CANCELED' &&
+            request.resource.data.senderUid ==
+              resource.data.senderUid &&
+            request.resource.data.receiverUid ==
+              resource.data.receiverUid &&
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) ||
+          (
+            isAuthenticated() &&
+            resource.data.senderUid == request.auth.uid
+          );
+      }
+
+
+      // ---------------------------------------------
+      // Notifications
+      // ---------------------------------------------
+
+      match /notifications/{notifId} {
+
+        allow read, delete: if isOwner(userId);
+
+        allow create: if isAuthenticated() &&
+          isNotBlocked(userId) &&
+          request.resource.data.recipientUid == userId &&
+          request.resource.data.actorUid == request.auth.uid &&
+          request.resource.data.keys().hasAll([
+            'notificationId',
+            'recipientUid',
+            'actorUid',
+            'type'
+          ]);
+
+        allow update: if isOwner(userId) &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['isRead']) &&
+          request.resource.data.isRead is bool;
+      }
+
+
+      // ---------------------------------------------
+      // Blocked users
+      // ---------------------------------------------
+
+      match /blockedUsers/{blockedUid} {
+        allow read, write: if isOwner(userId);
+      }
+
+    } // END USERS
+
+
+    // =====================================================
+    // 3. COMMUNITY POSTS, LIKES AND COMMENTS
+    // =====================================================
+
+    match /posts/{postId} {
+
+      allow read: if isNotBlocked(resource.data.authorUid) &&
+        (
+          resource.data.visibility == 'PUBLIC' ||
+          isDocOwner(resource.data.authorUid) ||
+          (
+            resource.data.visibility == 'FRIENDS' &&
+            isFriend(resource.data.authorUid)
+          )
+        );
+
+      allow create: if isAuthenticated() &&
+        isEmailVerified() &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.visibility in [
+          'PUBLIC',
+          'FRIENDS',
+          'PRIVATE'
+        ] &&
+        request.resource.data.keys().hasAll([
+          'postId',
+          'authorUid',
+          'content',
+          'visibility'
+        ]);
+
+      allow update: if isDocOwner(resource.data.authorUid) &&
+        request.resource.data.authorUid == resource.data.authorUid &&
+        request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if isDocOwner(resource.data.authorUid);
+
+
+      match /likes/{likeUid} {
+
+        allow read: if isAuthenticated();
+
+        allow create, delete: if isAuthenticated() &&
+          isEmailVerified() &&
+          likeUid == request.auth.uid;
+      }
+
+
+      match /comments/{commentId} {
+
+        allow read: if isAuthenticated();
+
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.keys().hasAll([
+            'commentId',
+            'authorUid',
+            'text'
+          ]);
+
+        allow update, delete: if
+          isDocOwner(resource.data.authorUid);
+      }
+    }
+
+
+    // =====================================================
+    // 4. DESTINATION REVIEWS AND RATINGS
+    // =====================================================
+
+    match /reviews/{reviewId} {
+
+      allow read: if canReadUserContent(
+        resource.data.authorUid
+      );
+
+      allow create: if isAuthenticated() &&
+        isEmailVerified() &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.rating is int &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        request.resource.data.keys().hasAll([
+          'reviewId',
+          'authorUid',
+          'rating',
+          'reviewText'
+        ]);
+
+      allow update: if isDocOwner(resource.data.authorUid) &&
+        request.resource.data.authorUid == resource.data.authorUid &&
+        request.resource.data.rating is int &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if isDocOwner(resource.data.authorUid);
+
+
+      match /likes/{likeUid} {
+
+        allow read: if isAuthenticated();
+
+        allow create, delete: if isAuthenticated() &&
+          isEmailVerified() &&
+          likeUid == request.auth.uid &&
+          canReadUserContent(
+            get(
+              /databases/$(database)/documents/reviews/$(reviewId)
+            ).data.authorUid
+          );
+      }
+    }
+
+
+    // =====================================================
+    // 5. MODERATION REPORTS
+    // =====================================================
+
+    match /reports/{reportId} {
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.keys().hasAll([
+          'reportId',
+          'reporterUid',
+          'targetType',
+          'targetId',
+          'reason'
+        ]);
+
+      allow read, update, delete: if false;
+    }
+
+
+    // =====================================================
+    // 6. PUBLIC SEARCH INDEX
+    // =====================================================
+
+    match /searchIndex/{uid} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && request.auth.uid == uid;
+      allow delete: if isAuthenticated() && request.auth.uid == uid;
+    }
+
+  }
+}
