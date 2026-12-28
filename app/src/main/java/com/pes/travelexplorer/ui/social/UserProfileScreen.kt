@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.data.model.FriendRequest
 import com.pes.travelexplorer.ui.components.PostsLoadError
 import android.util.Log
 import com.pes.travelexplorer.data.model.isLimitedProfile
@@ -56,6 +57,10 @@ class UserProfileViewModel(
     private val _friendshipStatus = MutableStateFlow(FriendshipStatus.NOT_FRIENDS)
     val friendshipStatus: StateFlow<String> = _friendshipStatus.asStateFlow()
 
+    /** The request this person sent to the signed-in user, while it is waiting. */
+    private var incomingRequest: FriendRequest? = null
+    private var accepting = false
+
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
@@ -73,7 +78,9 @@ class UserProfileViewModel(
         viewModelScope.launch {
             _loading.value = true
             // Status first: it decides whether the profile is shown as private.
-            _friendshipStatus.value = repository.getFriendshipStatus(targetUid).status
+            val relation = repository.getFriendshipStatus(targetUid)
+            incomingRequest = relation.pendingRequest
+            _friendshipStatus.value = relation.status
             repository.getProfile(targetUid).onSuccess { _profile.value = it }
             loadPosts()
             _loading.value = false
@@ -100,6 +107,22 @@ class UserProfileViewModel(
                 _message.value = "Friend request sent."
                 loadData()
             }.onFailure { _message.value = it.localizedMessage }
+        }
+    }
+
+    fun acceptFriendRequest() {
+        val request = incomingRequest ?: return
+        if (accepting) return
+        accepting = true
+        viewModelScope.launch {
+            repository.acceptFriendRequest(request).onSuccess {
+                _message.value = "You are now friends!"
+                loadData()
+            }.onFailure {
+                Log.e("UserProfile", "Accepting the request failed.", it)
+                _message.value = "Couldn't accept the request. Please try again."
+            }
+            accepting = false
         }
     }
 
@@ -234,7 +257,7 @@ fun UserProfileScreen(
                                     }
                                     FriendshipStatus.REQUEST_RECEIVED -> {
                                         Button(
-                                            onClick = { viewModel.sendFriendRequest() },
+                                            onClick = { viewModel.acceptFriendRequest() },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
