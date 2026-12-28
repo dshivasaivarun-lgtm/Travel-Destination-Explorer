@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,12 +32,13 @@ fun ExploAvatar(
 
     Surface(
         modifier = modifier
+            .then(if (onClick != null) Modifier.minimumInteractiveComponentSize() else Modifier)
             .size(size)
             .then(
                 if (onClick != null) {
                     Modifier
                         .clip(CircleShape)
-                        .clickable { onClick() }
+                        .clickable(onClickLabel = "Change avatar", role = Role.Button) { onClick() }
                 } else {
                     Modifier
                 }

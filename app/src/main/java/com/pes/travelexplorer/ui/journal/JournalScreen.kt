@@ -1,5 +1,28 @@
 package com.pes.travelexplorer.ui.journal
 
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.theme.Dimens
+import com.pes.travelexplorer.ui.theme.RatingGold
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,17 +55,14 @@ fun JournalScreen(
     onOpenProfile: () -> Unit = {}
 ) {
     val entries by viewModel.entries.collectAsState()
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var entryToDelete by remember { mutableStateOf<JournalEntity?>(null) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Travel Journal", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("${entries.size} memories logged", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
+            ExploTopBar(
+                title = "Travel Journal",
+                subtitle = if (entries.size == 1) "1 memory logged" else "${entries.size} memories logged",
                 actions = {
                     IconButton(onClick = { showAddDialog = true }) {
                         Icon(Icons.Default.Add, contentDescription = "Add journal memory")
@@ -50,11 +70,7 @@ fun JournalScreen(
                     IconButton(onClick = onOpenProfile) {
                         Icon(imageVector = Icons.Default.AccountCircle, contentDescription = "Profile", tint = MaterialTheme.colorScheme.primary)
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
+                }
             )
         },
         floatingActionButton = {
@@ -74,30 +90,13 @@ fun JournalScreen(
                     .padding(paddingValues),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Book,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Your travel journal is empty",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Record memories of places you've visited!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(onClick = { showAddDialog = true }) {
-                        Text("Add Your First Memory")
-                    }
-                }
+                ExploEmptyState(
+                    icon = Icons.Default.Book,
+                    title = "Your travel journal is empty",
+                    message = "Record memories of places you've visited!",
+                    actionLabel = "Add Your First Memory",
+                    onAction = { showAddDialog = true }
+                )
             }
         } else {
             LazyColumn(
@@ -106,7 +105,7 @@ fun JournalScreen(
                     .padding(paddingValues)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp)
+                contentPadding = PaddingValues(top = Dimens.SpaceMd, bottom = 88.dp)
             ) {
                 item {
                     ExploSectionHeader(
@@ -119,11 +118,24 @@ fun JournalScreen(
                     JournalMemoryCard(
                         entry = entry,
                         onCardClick = { onCountryClick(entry.cca3) },
-                        onDeleteClick = { viewModel.deleteJournalEntry(entry) }
+                        onDeleteClick = { entryToDelete = entry }
                     )
                 }
             }
         }
+    }
+
+    entryToDelete?.let { entry ->
+        ExploConfirmDialog(
+            title = "Delete memory?",
+            message = "This permanently removes your ${entry.countryName} journal entry from this device.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteJournalEntry(entry)
+                entryToDelete = null
+            },
+            onDismiss = { entryToDelete = null }
+        )
     }
 
     if (showAddDialog) {
@@ -155,6 +167,7 @@ fun JournalMemoryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -175,7 +188,7 @@ fun JournalMemoryCard(
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete entry",
-                        tint = MaterialTheme.colorScheme.error
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -199,13 +212,16 @@ fun JournalMemoryCard(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "Rated ${entry.rating} of 5" },
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     repeat(5) { index ->
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = if (index < entry.rating) Color(0xFFFBBF24) else MaterialTheme.colorScheme.surfaceVariant
+                            tint = if (index < entry.rating) RatingGold else MaterialTheme.colorScheme.outlineVariant
                         )
                     }
                 }
@@ -223,32 +239,55 @@ fun JournalMemoryCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddJournalDialog(
     savedDestinations: List<WishlistEntity>,
     onDismiss: () -> Unit,
     onConfirm: (cca3: String, countryName: String, visitDate: String, notes: String, rating: Int) -> Unit
 ) {
-    var countryName by remember { mutableStateOf("") }
-    var cca3 by remember { mutableStateOf("IND") }
-    var visitDate by remember { mutableStateOf("2026-11-15") }
-    var notes by remember { mutableStateOf("") }
-    var rating by remember { mutableIntStateOf(5) }
+    var countryName by rememberSaveable { mutableStateOf("") }
+    var cca3 by rememberSaveable { mutableStateOf("IND") }
+    var visitDate by rememberSaveable {
+        mutableStateOf(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
+    }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var rating by rememberSaveable { mutableIntStateOf(5) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Log Visited Place", fontWeight = FontWeight.Bold) },
+        title = { Text("Log Visited Place") },
         text = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
             ) {
+                if (savedDestinations.isNotEmpty()) {
+                    Text("Pick from your wishlist", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+                        items(savedDestinations, key = { it.cca3 }) { saved ->
+                            FilterChip(
+                                selected = cca3 == saved.cca3 && countryName == saved.countryName,
+                                onClick = {
+                                    countryName = saved.countryName
+                                    cca3 = saved.cca3
+                                },
+                                label = { Text(saved.countryName) }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = countryName,
                     onValueChange = { countryName = it },
                     label = { Text("Country / Destination Name") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next)
                 )
 
                 OutlinedTextField(
@@ -256,7 +295,8 @@ fun AddJournalDialog(
                     onValueChange = { cca3 = it },
                     label = { Text("Country Code (Alpha-3 e.g. IND, FRA)") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next)
                 )
 
                 OutlinedTextField(
@@ -264,7 +304,12 @@ fun AddJournalDialog(
                     onValueChange = { visitDate = it },
                     label = { Text("Visit Date (YYYY-MM-DD)") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(onClick = { showDatePicker = true }) {
+                            Icon(Icons.Default.DateRange, contentDescription = "Pick visit date")
+                        }
+                    }
                 )
 
                 OutlinedTextField(
@@ -272,17 +317,18 @@ fun AddJournalDialog(
                     onValueChange = { notes = it },
                     label = { Text("Memories & Personal Notes") },
                     modifier = Modifier.fillMaxWidth(),
-                    minLines = 2
+                    minLines = 3,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                 )
 
                 Text("Your Rating:", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row {
                     (1..5).forEach { star ->
                         IconButton(onClick = { rating = star }) {
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = "$star stars",
-                                tint = if (star <= rating) Color(0xFFFBBF24) else MaterialTheme.colorScheme.surfaceVariant
+                                tint = if (star <= rating) RatingGold else MaterialTheme.colorScheme.outlineVariant
                             )
                         }
                     }
@@ -303,4 +349,24 @@ fun AddJournalDialog(
             }
         }
     )
+
+    if (showDatePicker) {
+        val dateState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dateState.selectedDateMillis?.let { millis ->
+                        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                        format.timeZone = TimeZone.getTimeZone("UTC")
+                        visitDate = format.format(Date(millis))
+                    }
+                    showDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
 }

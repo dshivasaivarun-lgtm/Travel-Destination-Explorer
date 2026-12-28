@@ -1,8 +1,16 @@
 package com.pes.travelexplorer.ui.map
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.ui.draw.clipToBounds
+import com.pes.travelexplorer.ui.tourist.PlaceInfoRow
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,29 +55,22 @@ fun TravelMapScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Tourist Attractions on Map - $cityName · ${radiusMeters / 1000} km", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
+            ExploTopBar(
+                title = "Map · $cityName",
+                subtitle = "Attractions within ${radiusMeters / 1000} km",
+                onBack = onBackClick
             )
         },
         bottomBar = {
             Surface(
-                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = "© OpenStreetMap contributors",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(Dimens.SpaceSm),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
@@ -207,7 +208,7 @@ fun OsmMapContainer(
                 mapViewRef = this
             }
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().clipToBounds(),
         update = { mv ->
             mv.controller.setCenter(GeoPoint(cityLat, cityLon))
             mv.overlays.clear()
@@ -234,44 +235,31 @@ fun PlaceDetailBottomSheetContent(place: TouristPlace) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(start = Dimens.SpaceXl, end = Dimens.SpaceXl, bottom = Dimens.SpaceXxl),
+        verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Text(text = place.name, style = MaterialTheme.typography.titleLarge)
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.extraSmall
         ) {
             Text(
-                text = place.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
+                text = place.category,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.small
-            ) {
-                Text(
-                    text = place.category,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
         }
 
         if (!place.address.isNullOrBlank()) {
-            Text(text = "📍 ${place.address}", style = MaterialTheme.typography.bodyMedium)
+            PlaceInfoRow(Icons.Default.Place, "Address", place.address)
         }
-
         if (!place.openingHours.isNullOrBlank()) {
-            Text(text = "🕒 Hours: ${place.openingHours}", style = MaterialTheme.typography.bodyMedium)
+            PlaceInfoRow(Icons.Default.Schedule, "Opening hours", place.openingHours)
         }
-
         if (!place.website.isNullOrBlank()) {
-            Text(text = "🌐 ${place.website}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            PlaceInfoRow(Icons.Default.Language, "Website", place.website)
         }
 
         Text(
@@ -279,7 +267,5 @@ fun PlaceDetailBottomSheetContent(place: TouristPlace) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }

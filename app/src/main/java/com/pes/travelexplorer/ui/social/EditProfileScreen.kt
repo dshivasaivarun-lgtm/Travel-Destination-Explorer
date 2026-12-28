@@ -1,5 +1,13 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import com.pes.travelexplorer.data.model.normalizedProfileVisibility
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,11 +67,21 @@ class EditProfileViewModel(
                         _bio.value = profile.bio
                         _homeCity.value = profile.homeCity
                         _travelStyle.value = profile.travelStyle.ifBlank { "Adventure" }
-                        _visibility.value = profile.visibility.ifBlank { "PUBLIC" }
+                        _visibility.value = normalizedProfileVisibility(profile.visibility)
                     }
                 }
             }
             _loading.value = false
+        }
+    }
+
+    /** Re-read after returning from Privacy Settings, without touching unsaved edits. */
+    fun refreshVisibility() {
+        val uid = repository.currentUid ?: return
+        viewModelScope.launch {
+            repository.getProfile(uid).onSuccess { profile ->
+                if (profile != null) _visibility.value = normalizedProfileVisibility(profile.visibility)
+            }
         }
     }
 
@@ -72,7 +90,6 @@ class EditProfileViewModel(
         newBio: String,
         newCity: String,
         newStyle: String,
-        newVis: String,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -83,7 +100,6 @@ class EditProfileViewModel(
                 homeCity = newCity,
                 travelInterests = emptyList(),
                 travelStyle = newStyle,
-                visibility = newVis,
                 profileImageUrl = ""
             )
 
@@ -99,11 +115,12 @@ class EditProfileViewModel(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditProfileScreen(
     viewModel: EditProfileViewModel = viewModel(),
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {}
 ) {
     val dName by viewModel.displayName.collectAsState()
     val bioVal by viewModel.bio.collectAsState()
@@ -117,32 +134,20 @@ fun EditProfileScreen(
     var bio by remember(bioVal) { mutableStateOf(bioVal) }
     var homeCity by remember(cityVal) { mutableStateOf(cityVal) }
     var travelStyle by remember(styleVal) { mutableStateOf(styleVal) }
-    var visibility by remember(visVal) { mutableStateOf(visVal) }
+    LaunchedEffect(Unit) { viewModel.refreshVisibility() }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Edit Profile", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
+        topBar = { ExploTopBar(title = "Edit Profile", onBack = onBack) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
-            item {
-                message?.let {
-                    Text(text = it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                }
+            message?.let {
+                item { SocialMessage(it) }
             }
 
             item {
@@ -152,7 +157,7 @@ fun EditProfileScreen(
                     label = { Text("Display Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 )
             }
 
@@ -175,7 +180,7 @@ fun EditProfileScreen(
                     label = { Text("Home City") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 )
             }
 
@@ -186,36 +191,30 @@ fun EditProfileScreen(
                     label = { Text("Travel Style (e.g. Explorer, Budget, Luxury)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 )
             }
 
             item {
-                ExploSectionHeader(title = "Visibility", subtitle = "Profile visibility setting")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("PUBLIC" to "Public", "FRIENDS" to "Friends Only", "PRIVATE" to "Private").forEach { (key, label) ->
-                        FilterChip(
-                            selected = visibility == key,
-                            onClick = { visibility = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
+                ExploSectionHeader(
+                    title = "Profile visibility: " + if (visVal == "PUBLIC") "Public" else "Private",
+                    subtitle = profileVisibilityExplanation(visVal)
+                )
+                TextButton(onClick = onOpenPrivacy) { Text("Change in Privacy Settings") }
             }
 
             item {
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
-                        viewModel.saveProfile(displayName, bio, homeCity, travelStyle, visibility) {
+                        viewModel.saveProfile(displayName, bio, homeCity, travelStyle) {
                             onBack()
                         }
                     },
                     enabled = !loading && displayName.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save Changes", fontWeight = FontWeight.Bold)
+                    Text(if (loading) "Please wait…" else "Save Changes")
                 }
             }
         }

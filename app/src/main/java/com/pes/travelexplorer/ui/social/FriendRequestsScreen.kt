@@ -1,5 +1,12 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploAvatar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -98,24 +105,12 @@ fun FriendRequestsScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Received, 1: Sent
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Friend Requests", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
+        topBar = { ExploTopBar(title = "Friend Requests", onBack = onBack) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SecondaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
@@ -130,73 +125,66 @@ fun FriendRequestsScreen(
                 )
             }
 
-            message?.let {
-                Text(text = it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-            }
-
-            if (loading) {
-                Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            val list = if (selectedTab == 0) incoming else outgoing
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(Dimens.ScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
+            ) {
+                message?.let {
+                    item { SocialMessage(it) }
                 }
-            } else {
-                val list = if (selectedTab == 0) incoming else outgoing
-                if (list.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            if (selectedTab == 0) "No pending incoming requests." else "No pending sent requests.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                if (loading && list.isEmpty()) {
+                    item { ExploSkeletonList(rows = 3, description = "Loading requests") }
+                } else if (list.isEmpty()) {
+                    item {
+                        ExploEmptyState(
+                            icon = Icons.Default.PersonAdd,
+                            title = if (selectedTab == 0) "No pending incoming requests." else "No pending sent requests."
                         )
                     }
                 } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(list, key = { it.id }) { req ->
-                            ExploCard(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .padding(16.dp)
-                                        .fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (selectedTab == 0) req.senderName.ifBlank { "Traveler" } else "Waiting for response",
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            text = if (selectedTab == 0) "@${req.senderUsername.ifBlank { "user" }}" else "Sent to traveler",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                    items(list, key = { it.id }) { req ->
+                        ExploCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(Dimens.SpaceMd)
+                                    .fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ExploAvatar(emoji = if (selectedTab == 0) req.senderAvatarEmoji else "✉️", size = 44.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (selectedTab == 0) req.senderName.ifBlank { "Traveler" } else "Waiting for response",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = if (selectedTab == 0) "@${req.senderUsername.ifBlank { "user" }}" else "Sent to traveler",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
 
-                                    if (selectedTab == 0) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            IconButton(
-                                                onClick = { viewModel.accept(req) },
-                                                colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                                            ) {
-                                                Icon(imageVector = Icons.Default.Check, contentDescription = "Accept", tint = MaterialTheme.colorScheme.primary)
-                                            }
-                                            IconButton(
-                                                onClick = { viewModel.reject(req) },
-                                                colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                                            ) {
-                                                Icon(imageVector = Icons.Default.Close, contentDescription = "Reject", tint = MaterialTheme.colorScheme.error)
-                                            }
-                                        }
-                                    } else {
-                                        OutlinedButton(
-                                            onClick = { viewModel.cancel(req) },
-                                            shape = RoundedCornerShape(10.dp)
+                                if (selectedTab == 0) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+                                        IconButton(
+                                            onClick = { viewModel.accept(req) },
+                                            colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                                         ) {
-                                            Text("Cancel")
+                                            Icon(imageVector = Icons.Default.Check, contentDescription = "Accept", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                         }
+                                        IconButton(
+                                            onClick = { viewModel.reject(req) },
+                                            colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                                        ) {
+                                            Icon(imageVector = Icons.Default.Close, contentDescription = "Reject", tint = MaterialTheme.colorScheme.onErrorContainer)
+                                        }
+                                    }
+                                } else {
+                                    OutlinedButton(onClick = { viewModel.cancel(req) }) {
+                                        Text("Cancel")
                                     }
                                 }
                             }

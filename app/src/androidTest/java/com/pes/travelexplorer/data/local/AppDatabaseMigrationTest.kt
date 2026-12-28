@@ -89,7 +89,7 @@ class AppDatabaseMigrationTest {
         } finally {
             db.close()
         }
-        rawDatabase().use { assertEquals(3, it.version) }
+        rawDatabase().use { assertEquals(4, it.version) }
     }
 
     @Test
@@ -124,6 +124,51 @@ class AppDatabaseMigrationTest {
             db.openHelper.writableDatabase.execSQL("PRAGMA foreign_keys = ON")
             db.tripDao().deleteTrip(db.tripDao().getTripById(7)!!)
             assertTrue(db.tripItineraryDao().getItineraryForTrip(7).first().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun version3StateTrackingSurvivesAndRegionTablesWork() = runBlocking {
+        rawDatabase().use { raw ->
+            (v1Tables + v2Tables).forEach(raw::execSQL)
+            raw.execSQL(
+                "CREATE TABLE IF NOT EXISTS `state_travel_status` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`countryCode` TEXT NOT NULL, `stateId` TEXT NOT NULL, `stateName` TEXT NOT NULL, " +
+                    "`status` TEXT NOT NULL, `notes` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)"
+            )
+            raw.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_state_travel_status_countryCode_stateId` " +
+                    "ON `state_travel_status` (`countryCode`, `stateId`)"
+            )
+            raw.execSQL(
+                "INSERT INTO state_travel_status (countryCode, stateId, stateName, status, notes, updatedAt) " +
+                    "VALUES ('IN', '1171', 'Goa', 'VISITED', '', 1)"
+            )
+            raw.version = 3
+        }
+
+        val db = openRoom()
+        try {
+            assertEquals("VISITED", db.stateTravelDao().getStatesForCountry("IN").first().single().status)
+
+            val dao = db.regionDao()
+            dao.upsertReview(RegionReviewEntity("a", "IN", "1171", "India", "Goa", 4, "Nice", "", 1, 1))
+            dao.upsertReview(RegionReviewEntity("a", "IN", "1171", "India", "Goa", 5, "Better", "", 1, 2))
+            assertEquals(5, dao.observeReview("a", "IN", "1171").first()?.rating)
+            assertNull(dao.observeReview("b", "IN", "1171").first())
+
+            val place = RegionPlaceEntity(0, "a", "IN", "1171", "Palolem", "palolem", "Beach", "", "", 0, "", 1)
+            dao.insertPlace(place)
+            try {
+                dao.insertPlace(place)
+                fail("A duplicate place must be rejected")
+            } catch (expected: android.database.sqlite.SQLiteConstraintException) {
+                // Expected.
+            }
+            assertEquals(1, dao.observePlaces("a", "IN", "1171").first().size)
+            assertTrue(dao.observePlaces("b", "IN", "1171").first().isEmpty())
         } finally {
             db.close()
         }

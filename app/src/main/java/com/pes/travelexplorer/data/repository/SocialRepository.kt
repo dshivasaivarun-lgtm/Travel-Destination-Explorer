@@ -29,7 +29,8 @@ import java.io.IOException
  * - Full profiles: owner, accepted friends, or PUBLIC accounts.
  * - Strangers see a private account only through searchIndex (display name, username, emoji).
  * - Reviews: readable if PUBLIC (and the author's account is PUBLIC), or by the author and friends.
- * - Posts: PUBLIC, FRIENDS (friends only), or PRIVATE (author only).
+ * - Posts: PUBLIC, FRIENDS (friends only), or PRIVATE (author only), chosen per post and
+ *   independent of the account's profile visibility.
  * - Queries are always shaped so each returned document is one the rules allow;
  *   no code filters a broader download on the client.
  * Blocked users are hidden on the client as a display filter. Blocking is enforced on writes by the rules.
@@ -48,11 +49,12 @@ class SocialRepository(
      * Writes the public search entry for [profile]. Never writes private fields.
      * Partial-match keys (publicNameKey / publicUsernameKey) exist only for PUBLIC accounts,
      * so a PRIVATE account can only be found by exact username.
+     * Returns false if the entry could not be written.
      */
-    private suspend fun syncSearchIndex(profile: UserProfile) {
+    private suspend fun syncSearchIndex(profile: UserProfile): Boolean {
         val uid = profile.uid
-        if (uid.isBlank() || profile.username.isBlank()) return
-        try {
+        if (uid.isBlank() || profile.username.isBlank()) return true
+        return try {
             val name = profile.displayName.trim()
             val username = profile.username.trim()
             val data = mutableMapOf<String, Any>(
@@ -74,10 +76,12 @@ class SocialRepository(
                 data["publicUsernameKey"] = FieldValue.delete()
             }
             firestore.collection("searchIndex").document(uid).set(data, SetOptions.merge()).await()
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logW("Search index update failed for $uid; search results may be stale.", e)
+            false
         }
     }
 
@@ -159,8 +163,8 @@ class SocialRepository(
     }
 
     /**
-     * Updates profile fields. Username changes go through [changeUsername]. Changing visibility
-     * also updates the search index and the author's own reviews.
+     * Updates profile fields. Username changes go through [changeUsername]; profile visibility
+     * is changed only by [updatePrivacySettings].
      */
     suspend fun updateProfile(
         displayName: String,
@@ -168,13 +172,11 @@ class SocialRepository(
         homeCity: String = "",
         travelInterests: List<String> = emptyList(),
         travelStyle: String = "",
-        visibility: String = ProfileVisibility.PUBLIC,
         profileImageUrl: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         if (displayName.isBlank()) return@withContext Result.failure(Exception("Display name cannot be empty."))
         if (bio.length > 150) return@withContext Result.failure(Exception("Bio must be 150 characters or fewer."))
-        if (visibility !in ALLOWED_VISIBILITIES) return@withContext Result.failure(Exception("Unknown profile visibility."))
 
         try {
             val updates = mapOf<String, Any>(
@@ -184,13 +186,10 @@ class SocialRepository(
                 "homeCity" to homeCity.trim(),
                 "travelInterests" to travelInterests,
                 "travelStyle" to travelStyle.trim(),
-                "visibility" to visibility,
                 "profileImageUrl" to profileImageUrl,
                 "updatedAt" to System.currentTimeMillis()
             )
-            writeAccountVisibility(uid, visibility) {
-                firestore.collection("users").document(uid).set(updates, SetOptions.merge()).await()
-            }
+            firestore.collection("users").document(uid).set(updates, SetOptions.merge()).await()
             refreshOwnPublicState(uid)
 
             auth.currentUser?.let { user ->
@@ -337,8 +336,10 @@ class SocialRepository(
             val base = firestore.collection("posts").whereEqualTo("authorUid", target)
             val query = when {
                 target == me -> base
-                isFriendOf(target) -> base.whereIn("visibility", listOf(POST_PUBLIC, POST_FRIENDS))
-                else -> base.whereEqualTo("visibility", POST_PUBLIC)
+                else -> base.whereIn(
+                    "visibility",
+                    PostAudience.listable(isOwnPosts = false, isFriend = isFriendOf(target)).orEmpty()
+                )
             }
             val posts = query
                 .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -627,26 +628,26 @@ class SocialRepository(
     }
 
     /**
-     * Saves the account visibility, then refreshes the search index and the author's reviews
-     * so the change takes effect for existing content immediately.
+     * Saves the profile visibility (PUBLIC or PRIVATE), then refreshes the search index and the
+     * author's reviews so it takes effect for existing content. Posts keep their own audience,
+     * and the stored privacySettings map is left as it is.
      */
-    suspend fun updatePrivacySettings(
-        visibility: String,
-        postVisibility: String,
-        activityVisibility: String,
-        privacyMap: Map<String, Boolean>
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun updatePrivacySettings(visibility: String): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         if (visibility !in ALLOWED_VISIBILITIES) return@withContext Result.failure(Exception("Unknown profile visibility."))
         try {
-            val updates = mapOf(
-                "visibility" to visibility,
-                "privacySettings" to privacyMap.plus(
-                    mapOf(
-                        "postVisibility" to (postVisibility == "PUBLIC"),
-                        "activityVisibility" to (activityVisibility == "PUBLIC")
+            // Going private removes the name-search keys first, so a failure cannot leave a
+            // private account findable by partial name.
+            if (visibility == ProfileVisibility.PRIVATE) {
+                val profile = getProfile(uid).getOrThrow()
+                if (profile != null && !syncSearchIndex(profile.copy(visibility = visibility))) {
+                    return@withContext Result.failure(
+                        Exception("Could not hide your account from name search, so nothing was changed. Please try again.")
                     )
-                ),
+                }
+            }
+            val updates = mapOf<String, Any>(
+                "visibility" to visibility,
                 "updatedAt" to System.currentTimeMillis()
             )
             writeAccountVisibility(uid, visibility) {
@@ -936,6 +937,8 @@ class SocialRepository(
 
     suspend fun createPost(post: SocialPost): Result<String> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        // The post's own choice is stored as is; profile visibility does not override it.
+        if (post.visibility !in PostAudience.all) return@withContext Result.failure(Exception("Unknown post audience."))
         try {
             val ref = firestore.collection("posts").document()
             val authorProfile = getProfile(uid).getOrNull()
@@ -948,6 +951,28 @@ class SocialRepository(
             )
             ref.set(newPost).await()
             Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** The audience the post composer starts on for the signed-in user. */
+    suspend fun getPreselectedPostAudience(): Result<String> {
+        val uid = currentUid ?: return Result.failure(Exception("Not authenticated"))
+        return getProfile(uid).map { PostAudience.preselected(it?.privacySettings.orEmpty()) }
+    }
+
+    /** Changes who can read one of the signed-in user's posts. Nothing else on the post changes. */
+    suspend fun updatePostVisibility(postId: String, visibility: String): Result<Unit> = withContext(Dispatchers.IO) {
+        currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        if (visibility !in PostAudience.all) return@withContext Result.failure(Exception("Unknown post audience."))
+        try {
+            firestore.collection("posts").document(postId)
+                .update(mapOf("visibility" to visibility, "updatedAt" to System.currentTimeMillis()))
+                .await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1376,7 +1401,7 @@ class SocialRepository(
                 try {
                     val base = firestore.collection("posts").whereEqualTo("authorUid", author)
                     val query = if (author == me) base
-                    else base.whereIn("visibility", listOf(POST_PUBLIC, POST_FRIENDS))
+                    else base.whereIn("visibility", PostAudience.listable(isOwnPosts = false, isFriend = true).orEmpty())
                     query.orderBy("createdAt", Query.Direction.DESCENDING)
                         .limit(FEED_PER_AUTHOR)
                         .get().await().toPosts()
@@ -1456,7 +1481,7 @@ class SocialRepository(
         private const val NOTIF_POST_LIKE = "POST_LIKE"
         private const val NOTIF_POST_COMMENT = "POST_COMMENT"
         private const val NOTIF_REVIEW_LIKE = "REVIEW_LIKE"
-        private val ALLOWED_VISIBILITIES = setOf(ProfileVisibility.PUBLIC, ProfileVisibility.FRIENDS, ProfileVisibility.PRIVATE)
+        private val ALLOWED_VISIBILITIES = setOf(ProfileVisibility.PUBLIC, ProfileVisibility.PRIVATE)
         private val USERNAME_REGEX = Regex("^[a-zA-Z0-9_]{3,20}$")
 
         fun isValidUsername(username: String): Boolean = USERNAME_REGEX.matches(username.trim())

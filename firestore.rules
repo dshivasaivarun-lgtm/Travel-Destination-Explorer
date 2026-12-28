@@ -514,6 +514,9 @@ service cloud.firestore {
           isDocOwner(resource.data.authorUid) &&
           request.resource.data.authorUid == resource.data.authorUid &&
           request.resource.data.createdAt == resource.data.createdAt &&
+          // A post's audience can be changed, but only to a known value.
+          (request.resource.data.visibility == resource.data.visibility ||
+            request.resource.data.visibility in ['PUBLIC', 'FRIENDS', 'PRIVATE']) &&
           request.resource.data.get('likeCount', 0) == resource.data.get('likeCount', 0) &&
           request.resource.data.get('commentCount', 0) == resource.data.get('commentCount', 0)
         ) ||

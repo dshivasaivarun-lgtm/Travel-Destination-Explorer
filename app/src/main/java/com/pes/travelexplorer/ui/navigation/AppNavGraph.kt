@@ -1,5 +1,14 @@
 package com.pes.travelexplorer.ui.navigation
 
+import com.pes.travelexplorer.ui.explorer.ExplorationProgressViewModel
+import com.pes.travelexplorer.ui.explorer.ExplorationProgressCard
+import com.pes.travelexplorer.ui.explorer.RegionDetailScreen
+import com.pes.travelexplorer.ui.explorer.CountryExplorerHome
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.Alignment
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -64,6 +73,7 @@ fun AppNavGraph() {
     val trips: TripsViewModel = viewModel(factory = factory)
     val journal: JournalViewModel = viewModel(factory = factory)
     val countryExplorerVM: CountryExplorerViewModel = viewModel(factory = factory)
+    val explorationVM: ExplorationProgressViewModel = viewModel(factory = factory)
 
     val saved by wishlist.wishlist.collectAsState()
     val savedCodes = saved.map { it.cca3 }.toSet()
@@ -89,6 +99,11 @@ fun AppNavGraph() {
         }
     }
 
+    fun openRegion(countryCode: String, regionId: String) {
+        val encodedId = URLEncoder.encode(regionId, StandardCharsets.UTF_8.toString())
+        navController.navigate("region/$countryCode/$encodedId")
+    }
+
     val entry by navController.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
 
@@ -110,15 +125,24 @@ fun AppNavGraph() {
         NavDestinationInfo("journal", "Journal", Icons.Default.Book)
     )
 
+    val communityRoutes = listOf(
+        "find_friends", "friends", "friend_requests", "friends_activity", "privacy_settings",
+        "notifications", "post_detail/{postId}", "user_profile/{userId}"
+    )
+    val exploreRoutes = listOf("country_details", "states", "cities", "region", "tourist_places", "map", "currency_converter")
+
     Scaffold(
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp
+                    tonalElevation = 0.dp
                 ) {
                     bottomNavDestinations.forEach { dest ->
-                        val isSelected = currentRoute == dest.route
+                        // Child screens keep their parent tab highlighted.
+                        val isSelected = currentRoute == dest.route ||
+                            (dest.route == "community" && currentRoute in communityRoutes) ||
+                            (dest.route == "explore" && exploreRoutes.any { currentRoute?.startsWith(it) == true })
                         NavigationBarItem(
                             selected = isSelected,
                             onClick = {
@@ -130,18 +154,21 @@ fun AppNavGraph() {
                                     restoreState = true
                                 }
                             },
-                            icon = {
-                                Icon(
-                                    imageVector = dest.icon,
-                                    contentDescription = dest.title
-                                )
-                            },
+                            icon = { Icon(imageVector = dest.icon, contentDescription = null) },
                             label = {
                                 Text(
                                     text = dest.title,
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
                                 )
-                            }
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         )
                     }
                 }
@@ -159,12 +186,19 @@ fun AppNavGraph() {
             val error = wishlistError ?: tripError
 
             if (error != null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         stringResource(R.string.storage_error),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.onErrorContainer
                     )
                     TextButton(onClick = { wishlist.clearError(); trips.clearError() }) {
                         Text(stringResource(R.string.dismiss))
@@ -303,7 +337,36 @@ fun AppNavGraph() {
                         onOpenMap = { navController.navigate("map_global") },
                         onOpenProfile = { navController.navigate("profile") },
                         savedCodes = savedCodes,
-                        onToggleSaved = ::toggle
+                        onToggleSaved = ::toggle,
+                        countryExplorer = { countriesState, onRetry, modeSwitcher ->
+                            CountryExplorerHome(
+                                countriesState = countriesState,
+                                onRetryCountries = onRetry,
+                                modeSwitcher = modeSwitcher,
+                                explorerViewModel = countryExplorerVM,
+                                progressViewModel = explorationVM,
+                                journalCodes = journalEntries.map { it.cca3 },
+                                tripCodes = tripList.map { it.destinationCountryCode },
+                                onOpenRegion = ::openRegion,
+                                onOpenMap = { navController.navigate("map_global") },
+                                onOpenProfile = { navController.navigate("profile") }
+                            )
+                        }
+                    )
+                }
+
+                composable(
+                    route = "region/{countryCode}/{regionId}",
+                    arguments = listOf(
+                        navArgument("countryCode") { type = NavType.StringType },
+                        navArgument("regionId") { type = NavType.StringType }
+                    )
+                ) { backStackEntry ->
+                    RegionDetailScreen(
+                        countryCode = backStackEntry.arguments?.getString("countryCode").orEmpty(),
+                        regionId = backStackEntry.arguments?.getString("regionId").orEmpty(),
+                        viewModel = viewModel(factory = factory),
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
@@ -312,7 +375,8 @@ fun AppNavGraph() {
                         wishlist = saved,
                         visitedList = journalEntries,
                         trips = tripList,
-                        onCountryClick = { countryCode -> navController.navigate("country_details/$countryCode") }
+                        onCountryClick = { countryCode -> navController.navigate("country_details/$countryCode") },
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
@@ -368,7 +432,14 @@ fun AppNavGraph() {
                                 popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
                             }
                         },
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        explorationProgress = {
+                            ExplorationProgressCard(
+                                explorationVM,
+                                journalEntries.map { it.cca3 },
+                                tripList.map { it.destinationCountryCode }
+                            )
+                        }
                     )
                 }
 
@@ -429,7 +500,10 @@ fun AppNavGraph() {
                 }
 
                 composable("edit_profile") {
-                    EditProfileScreen(onBack = { navController.popBackStack() })
+                    EditProfileScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenPrivacy = { navController.navigate("privacy_settings") }
+                    )
                 }
 
                 composable("notifications") {
@@ -460,7 +534,8 @@ fun AppNavGraph() {
                         countryCode = countryCode,
                         countryName = countryName,
                         viewModel = countryExplorerVM,
-                        onBackClick = { navController.popBackStack() }
+                        onBackClick = { navController.popBackStack() },
+                        onOpenRegion = { openRegion(countryCode, it) }
                     )
                 }
 
@@ -607,26 +682,15 @@ fun AppNavGraph() {
     }
 
     if (showExitConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showExitConfirmation = false },
-            title = { Text("Exit App", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to exit Travel Destination Explorer?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showExitConfirmation = false
-                        (context as? android.app.Activity)?.finish()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Exit")
-                }
+        ExploConfirmDialog(
+            title = "Exit App",
+            message = "Are you sure you want to exit Travel Destination Explorer?",
+            confirmLabel = "Exit",
+            onConfirm = {
+                showExitConfirmation = false
+                (context as? android.app.Activity)?.finish()
             },
-            dismissButton = {
-                TextButton(onClick = { showExitConfirmation = false }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { showExitConfirmation = false }
         )
     }
 }

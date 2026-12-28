@@ -11,6 +11,8 @@ class StateTravelRepository(
         return stateTravelDao.getStatesForCountry(countryCode)
     }
 
+    fun getAllStatuses(): Flow<List<StateTravelEntity>> = stateTravelDao.getAllStatuses()
+
     suspend fun upsertStateStatus(
         countryCode: String,
         stateId: String,

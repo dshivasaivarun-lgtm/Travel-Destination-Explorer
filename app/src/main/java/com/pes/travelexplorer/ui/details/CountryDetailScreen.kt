@@ -1,12 +1,21 @@
 package com.pes.travelexplorer.ui.details
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import kotlin.math.roundToInt
+import com.pes.travelexplorer.ui.components.ExploErrorState
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FlightTakeoff
@@ -55,47 +64,23 @@ fun CountryDetailScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Country Details") },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        }
+        topBar = { ExploTopBar(title = "Country Details", onBack = onBackClick) }
     ) { paddingValues ->
         when (val state = uiState) {
             is CountryDetailUiState.Loading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
+                ExploSkeletonList(
+                    modifier = Modifier.padding(paddingValues).padding(Dimens.ScreenPadding),
+                    rows = 4,
+                    rowHeight = 120.dp,
+                    description = "Loading country details"
+                )
             }
             is CountryDetailUiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text = state.message, color = MaterialTheme.colorScheme.error)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(onClick = { viewModel.loadCountryDetails(countryCode) }) {
-                            Text("Retry")
-                        }
-                    }
-                }
+                ExploErrorState(
+                    message = state.message,
+                    modifier = Modifier.fillMaxSize().padding(paddingValues),
+                    onRetry = { viewModel.loadCountryDetails(countryCode) }
+                )
             }
             is CountryDetailUiState.Success -> {
                 CountryDetailContent(
@@ -128,155 +113,194 @@ fun CountryDetailContent(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val countryName = country.names?.common ?: "Unknown Country"
+    val currency = country.currencies?.firstOrNull()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        DestinationPhoto(country.codes?.alpha3, countryName = countryName, showCredits = true)
+    // Scroll offsets of each section, used by the section chips.
+    val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
+    fun Modifier.section(name: String) = onGloballyPositioned {
+        sectionOffsets[name] = it.positionInParent().y.roundToInt()
+    }
 
-        // Country Flag Banner
-        if (!country.flag?.urlPng.isNullOrBlank()) {
-            ExploCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    GlideImage(
-                        model = country.flag?.urlPng,
-                        contentDescription = "$countryName flag",
-                        modifier = Modifier.size(70.dp, 48.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = countryName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = country.region ?: "Global Destination",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = Dimens.ScreenPadding),
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
+        ) {
+            listOfNotNull("Overview", if (currency != null) "Currency" else null, "Reviews").forEach { name ->
+                AssistChip(
+                    onClick = { scope.launch { scrollState.animateScrollTo(sectionOffsets[name] ?: 0) } },
+                    label = { Text(name) }
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(scrollState)
+                .padding(Dimens.ScreenPadding),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = Dimens.MaxContentWidth).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
+            ) {
+                Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)) {
+                    DestinationPhoto(country.codes?.alpha3, countryName = countryName, showCredits = true)
+                }
+
+                // Name and flag
+                ExploCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(Dimens.CardPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg)
+                    ) {
+                        if (!country.flag?.urlPng.isNullOrBlank()) {
+                            GlideImage(
+                                model = country.flag?.urlPng,
+                                contentDescription = "$countryName flag",
+                                modifier = Modifier.size(70.dp, 48.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = countryName, style = MaterialTheme.typography.headlineSmall)
+                            val official = country.names?.official.orEmpty()
+                            if (official.isNotBlank() && official != countryName) {
+                                Text(
+                                    text = official,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = country.region ?: "Global Destination",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
+
+                Button(
+                    onClick = onPlanTrip,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimens.TouchTarget)
+                ) {
+                    Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.size(Dimens.IconSm))
+                    Spacer(Modifier.width(Dimens.SpaceSm))
+                    Text(stringResource(R.string.plan_trip))
+                }
+                OutlinedButton(
+                    onClick = onToggleSaved,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimens.TouchTarget)
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(Dimens.IconSm)
+                    )
+                    Spacer(Modifier.width(Dimens.SpaceSm))
+                    Text(stringResource(if (isSaved) R.string.remove_from_wishlist else R.string.add_to_wishlist))
+                }
+
+                // View States & Provinces
+                FilledTonalButton(
+                    enabled = country.codes?.alpha2?.matches(Regex("[A-Za-z]{2}")) == true,
+                    onClick = {
+                        country.codes?.alpha2?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }
+                            ?.let { onViewStatesClick(it.uppercase(Locale.ROOT)) }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimens.TouchTarget)
+                ) {
+                    Text("Explore States & Cities")
+                    Spacer(Modifier.width(Dimens.SpaceXs))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
             }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = onPlanTrip,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.plan_trip))
+            Spacer(Modifier.height(Dimens.SpaceMd))
+
+            ExploCard(modifier = Modifier.widthIn(max = Dimens.MaxContentWidth).fillMaxWidth().section("Overview")) {
+                Column(
+                    modifier = Modifier.padding(Dimens.CardPadding),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
+                ) {
+                    ExploSectionHeader(title = "Overview")
+
+                    DetailRow(
+                        label = "Region",
+                        value = "${country.region ?: "N/A"} (${country.subregion ?: "N/A"})"
+                    )
+
+                    DetailRow(
+                        label = "Capital",
+                        value = country.capitals?.joinToString(", ") ?: "N/A"
+                    )
+
+                    val formattedPopulation = country.population?.let {
+                        val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
+                        NumberFormat.getNumberInstance(locale).format(it)
+                    } ?: "N/A"
+
+                    DetailRow(
+                        label = "Population",
+                        value = formattedPopulation
+                    )
+
+                    val currenciesText = country.currencies?.joinToString(", ") {
+                        buildString {
+                            append(it.name ?: "Unknown")
+                            if (!it.code.isNullOrBlank()) append(" (${it.code})")
+                            if (!it.symbol.isNullOrBlank()) append(" [${it.symbol}]")
+                        }
+                    } ?: "N/A"
+
+                    DetailRow(
+                        label = "Currencies",
+                        value = currenciesText
+                    )
+
+                    val languagesText = country.languages?.joinToString(", ") { it.name ?: "" } ?: "N/A"
+
+                    DetailRow(
+                        label = "Languages",
+                        value = languagesText
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = onToggleSaved,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = if (isSaved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = null,
-                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(if (isSaved) R.string.remove_from_wishlist else R.string.add_to_wishlist))
+
+            // Currency Converter Tool
+            if (currency != null) {
+                Spacer(Modifier.height(Dimens.SpaceMd))
+                Box(Modifier.widthIn(max = Dimens.MaxContentWidth).fillMaxWidth().section("Currency")) {
+                    CurrencyConverterCard(
+                        currencyName = currency.name ?: "Currency",
+                        currencyCode = currency.code ?: "USD",
+                        symbol = currency.symbol ?: "$",
+                        onOpenFullConverter = onOpenCurrencyConverter
+                    )
+                }
             }
-        }
 
-        ExploCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ExploSectionHeader(
-                    title = countryName,
-                    subtitle = country.names?.official ?: ""
-                )
+            Spacer(Modifier.height(Dimens.SpaceMd))
 
-                DetailRow(
-                    label = "Region",
-                    value = "${country.region ?: "N/A"} (${country.subregion ?: "N/A"})"
-                )
-
-                DetailRow(
-                    label = "Capital",
-                    value = country.capitals?.joinToString(", ") ?: "N/A"
-                )
-
-                val formattedPopulation = country.population?.let {
-                    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
-                    NumberFormat.getNumberInstance(locale).format(it)
-                } ?: "N/A"
-
-                DetailRow(
-                    label = "Population",
-                    value = formattedPopulation
-                )
-
-                val currenciesText = country.currencies?.joinToString(", ") {
-                    buildString {
-                        append(it.name ?: "Unknown")
-                        if (!it.code.isNullOrBlank()) append(" (${it.code})")
-                        if (!it.symbol.isNullOrBlank()) append(" [${it.symbol}]")
-                    }
-                } ?: "N/A"
-
-                DetailRow(
-                    label = "Currencies",
-                    value = currenciesText
-                )
-
-                val languagesText = country.languages?.joinToString(", ") { it.name ?: "" } ?: "N/A"
-
-                DetailRow(
-                    label = "Languages",
-                    value = languagesText
+            // Destination Reviews Section
+            Column(Modifier.widthIn(max = Dimens.MaxContentWidth).fillMaxWidth().section("Reviews")) {
+                DestinationReviewsSection(
+                    destinationId = country.codes?.alpha3 ?: fallbackCountryCode,
+                    destinationName = countryName,
+                    countryCode = country.codes?.alpha2 ?: "IN",
+                    initialOpenReview = initialOpenReview
                 )
             }
-        }
-
-        // Currency Converter Tool
-        val currency = country.currencies?.firstOrNull()
-        if (currency != null) {
-            CurrencyConverterCard(
-                currencyName = currency.name ?: "Currency",
-                currencyCode = currency.code ?: "USD",
-                symbol = currency.symbol ?: "$",
-                onOpenFullConverter = onOpenCurrencyConverter
-            )
-        }
-
-        // Destination Reviews Section
-        DestinationReviewsSection(
-            destinationId = country.codes?.alpha3 ?: fallbackCountryCode,
-            destinationName = countryName,
-            countryCode = country.codes?.alpha2 ?: "IN",
-            initialOpenReview = initialOpenReview
-        )
-
-        // View States & Provinces
-        Button(
-            enabled = country.codes?.alpha2?.matches(Regex("[A-Za-z]{2}")) == true,
-            onClick = {
-                country.codes?.alpha2?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }
-                    ?.let { onViewStatesClick(it.uppercase(Locale.ROOT)) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Explore States & Cities", fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -285,18 +309,20 @@ fun CountryDetailContent(
 fun DetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(96.dp)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -308,7 +334,7 @@ fun CurrencyConverterCard(
     symbol: String,
     onOpenFullConverter: () -> Unit = {}
 ) {
-    var amountText by remember { mutableStateOf("100") }
+    var amountText by rememberSaveable { mutableStateOf("100") }
     var convertedResultText by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
 
@@ -330,6 +356,7 @@ fun CurrencyConverterCard(
                 convertedResultText = "${res.toCurrency.symbol} ${res.convertedAmount} ${res.toCurrency.code}"
                 loading = false
             }.onFailure {
+                convertedResultText = "Rate unavailable"
                 loading = false
             }
         }
@@ -344,7 +371,7 @@ fun CurrencyConverterCard(
         onClick = onOpenFullConverter
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(Dimens.CardPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ExploSectionHeader(
@@ -359,7 +386,7 @@ fun CurrencyConverterCard(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = MaterialTheme.shapes.medium
             )
 
             Row(
@@ -371,6 +398,7 @@ fun CurrencyConverterCard(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                     Text(
+                        modifier = Modifier.weight(1f),
                         text = "Result: ${convertedResultText ?: "Fetching rate..."}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
@@ -379,7 +407,7 @@ fun CurrencyConverterCard(
                 }
 
                 TextButton(onClick = onOpenFullConverter) {
-                    Text("Live API Converter →", fontWeight = FontWeight.Bold)
+                    Text("Open converter")
                 }
             }
         }

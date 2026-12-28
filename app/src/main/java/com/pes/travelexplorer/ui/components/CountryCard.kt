@@ -1,8 +1,11 @@
 package com.pes.travelexplorer.ui.components
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.draw.clip
+import com.pes.travelexplorer.ui.theme.Dimens
+import com.pes.travelexplorer.ui.theme.RatingGold
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Star
@@ -11,10 +14,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -41,22 +42,27 @@ fun CountryCard(
         onClick = { code?.let(onCountryClick) },
         enabled = code != null,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            disabledContainerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = Dimens.CardElevation)
     ) {
         Row(
             modifier = Modifier
-                .padding(14.dp)
+                .padding(Dimens.CardPadding)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg)
         ) {
             GlideImage(
                 model = country.flag?.urlPng?.takeIf { it.isNotBlank() },
                 contentDescription = stringResource(R.string.explore_flag_description, name),
-                modifier = Modifier.size(60.dp, 40.dp),
+                modifier = Modifier
+                    .size(64.dp, 44.dp)
+                    .clip(MaterialTheme.shapes.extraSmall)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentScale = ContentScale.Fit,
                 loading = placeholder(android.R.drawable.ic_menu_gallery),
                 failure = placeholder(android.R.drawable.ic_menu_gallery)
@@ -65,7 +71,6 @@ fun CountryCard(
                 Text(
                     text = name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
@@ -82,22 +87,30 @@ fun CountryCard(
                     )
                 }
             }
+            if (code != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         if (onToggleSaved != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End
+                    .padding(horizontal = Dimens.SpaceSm),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 TextButton(enabled = code != null, onClick = { onWriteReviewClick?.invoke() ?: code?.let(onCountryClick) }) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
-                        tint = Color(0xFFFFC107),
-                        modifier = Modifier.size(16.dp)
+                        tint = RatingGold,
+                        modifier = Modifier.size(Dimens.IconSm)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(Dimens.SpaceXs))
                     Text("Write Review")
                 }
                 TextButton(enabled = code != null, onClick = { onToggleSaved(country) }) {
@@ -105,9 +118,9 @@ fun CountryCard(
                         imageVector = if (isSaved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = null,
                         tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(Dimens.IconSm)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(Dimens.SpaceXs))
                     Text(
                         text = stringResource(if (isSaved) R.string.remove_from_wishlist else R.string.add_to_wishlist),
                         color = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant

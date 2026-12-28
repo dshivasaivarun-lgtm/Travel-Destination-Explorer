@@ -1,11 +1,12 @@
 package com.pes.travelexplorer.ui.trips
 
+import androidx.compose.material.icons.filled.Search
+import com.pes.travelexplorer.ui.theme.Dimens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,11 @@ fun TripFormScreen(
     var selectingDestination by remember { mutableStateOf(false) }
     var selectingDate by remember { mutableStateOf<String?>(null) } // "start" or "end"
 
+    // The destination list loads after the form opens; fill in a preselected country's name then.
+    LaunchedEffect(destinations) {
+        if (destinationName == null) destinationName = destinations.firstOrNull { it.first == code }?.second
+    }
+
     BackHandler(onBack = onCancel)
 
     Scaffold(
@@ -71,7 +77,7 @@ fun TripFormScreen(
                 title = {
                     Text(
                         stringResource(if (existingTrip == null) R.string.plan_trip else R.string.edit_trip),
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleLarge
                     )
                 },
                 navigationIcon = {
@@ -90,9 +96,11 @@ fun TripFormScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceLg)
         ) {
             // Section 1: Trip Title & Destination
             ExploCard(modifier = Modifier.fillMaxWidth()) {
@@ -101,7 +109,7 @@ fun TripFormScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ExploSectionHeader(
-                        title = "Section 1: Basic Info",
+                        title = "Trip",
                         subtitle = "Name your trip and pick a destination"
                     )
 
@@ -113,14 +121,24 @@ fun TripFormScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         enabled = !saving,
-                        shape = RoundedCornerShape(12.dp)
+                        isError = invalid && title.isBlank(),
+                        supportingText = if (invalid && title.isBlank()) {
+                            { Text("Give your trip a title") }
+                        } else null,
+                        shape = MaterialTheme.shapes.medium
                     )
 
+                    Text(
+                        "Destination",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (invalid && destinationName.isNullOrBlank()) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedButton(
                         onClick = { selectingDestination = true },
                         enabled = !saving && destinations.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = Dimens.TouchTarget),
+                        shape = MaterialTheme.shapes.medium
                     ) {
                         Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -137,7 +155,12 @@ fun TripFormScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(stringResource(R.string.no_destinations), color = MaterialTheme.colorScheme.error)
+                            Text(
+                                stringResource(R.string.no_destinations),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
                             TextButton(onClick = onRetryDestinations, enabled = !loadingDestinations) {
                                 Text(stringResource(R.string.retry))
                             }
@@ -153,7 +176,7 @@ fun TripFormScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ExploSectionHeader(
-                        title = "Section 2: Travel Dates",
+                        title = "Travel dates",
                         subtitle = "Choose start and end dates for your trip"
                     )
 
@@ -164,24 +187,34 @@ fun TripFormScreen(
                         OutlinedButton(
                             onClick = { selectingDate = "start" },
                             enabled = !saving,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                            contentPadding = PaddingValues(horizontal = Dimens.SpaceMd),
+                            shape = MaterialTheme.shapes.medium
                         ) {
                             Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(start.ifBlank { "Start Date" }, style = MaterialTheme.typography.bodySmall)
+                            Text(start.ifBlank { "Start date" }, style = MaterialTheme.typography.labelLarge)
                         }
 
                         OutlinedButton(
                             onClick = { selectingDate = "end" },
                             enabled = !saving,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                            contentPadding = PaddingValues(horizontal = Dimens.SpaceMd),
+                            shape = MaterialTheme.shapes.medium
                         ) {
                             Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(end.ifBlank { "End Date" }, style = MaterialTheme.typography.bodySmall)
+                            Text(end.ifBlank { "End date" }, style = MaterialTheme.typography.labelLarge)
                         }
+                    }
+
+                    if (start.isNotBlank() && end.isNotBlank() && !validTripDates(start, end)) {
+                        Text(
+                            "End date must be on or after the start date",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -193,7 +226,7 @@ fun TripFormScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ExploSectionHeader(
-                        title = "Section 3: Additional Notes",
+                        title = "Notes & itinerary",
                         subtitle = "Itinerary ideas, places to visit, or reminders"
                     )
 
@@ -205,15 +238,15 @@ fun TripFormScreen(
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3,
                         enabled = !saving,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = MaterialTheme.shapes.medium
                     )
                 }
             }
 
             // Section 4: Travel Budget & Currency Conversion Estimator
             ExploCard(modifier = Modifier.fillMaxWidth()) {
-                var budgetText by remember { mutableStateOf("50000") }
-                var targetCurrencyCode by remember { mutableStateOf("USD") }
+                var budgetText by rememberSaveable { mutableStateOf("50000") }
+                var targetCurrencyCode by rememberSaveable { mutableStateOf("USD") }
                 var estimatedText by remember { mutableStateOf<String?>(null) }
                 val repo = remember { com.pes.travelexplorer.data.repository.CurrencyRepository() }
                 val scope = rememberCoroutineScope()
@@ -223,7 +256,7 @@ fun TripFormScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ExploSectionHeader(
-                        title = "Section 4: Budget Estimator",
+                        title = "Budget estimator",
                         subtitle = "Convert your trip budget from INR to destination currency"
                     )
 
@@ -239,7 +272,7 @@ fun TripFormScreen(
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = MaterialTheme.shapes.medium
                         )
 
                         OutlinedTextField(
@@ -248,11 +281,11 @@ fun TripFormScreen(
                             label = { Text("Target Code") },
                             singleLine = true,
                             modifier = Modifier.width(110.dp),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = MaterialTheme.shapes.medium
                         )
                     }
 
-                    Button(
+                    OutlinedButton(
                         onClick = {
                             val amount = budgetText.toBigDecimalOrNull() ?: BigDecimal.ZERO
                             val from = com.pes.travelexplorer.data.model.Currencies.find("INR")
@@ -266,7 +299,7 @@ fun TripFormScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = MaterialTheme.shapes.medium
                     ) {
                         Text("Calculate Estimated Budget")
                     }
@@ -308,8 +341,8 @@ fun TripFormScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     enabled = !saving,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimens.TouchTarget),
+                    shape = MaterialTheme.shapes.medium,
                     onClick = {
                         invalid = title.isBlank() || destinationName.isNullOrBlank() ||
                             !code.matches(Regex("[A-Z]{3}")) || !validTripDates(start, end)
@@ -342,7 +375,7 @@ fun TripFormScreen(
                     onClick = onCancel,
                     enabled = !saving,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text(stringResource(R.string.cancel))
                 }
@@ -351,20 +384,41 @@ fun TripFormScreen(
     }
 
     if (selectingDestination) {
+        var destinationQuery by remember { mutableStateOf("") }
+        val matches = remember(destinations, destinationQuery) {
+            destinations.filter {
+                it.second.contains(destinationQuery, ignoreCase = true) ||
+                    it.first.contains(destinationQuery, ignoreCase = true)
+            }
+        }
         AlertDialog(
             onDismissRequest = { selectingDestination = false },
-            title = { Text(stringResource(R.string.country_selection), fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.country_selection)) },
             text = {
-                Box(modifier = Modifier.height(300.dp)) {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(destinations) { (cCode, cName) ->
+                Column(verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+                    OutlinedTextField(
+                        value = destinationQuery,
+                        onValueChange = { destinationQuery = it },
+                        placeholder = { Text("Search destinations") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    )
+                    LazyColumn(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                        if (matches.isEmpty()) {
+                            item {
+                                Text("No matching destinations", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        items(matches) { (cCode, cName) ->
                             TextButton(
                                 onClick = {
                                     code = cCode
                                     destinationName = cName
                                     selectingDestination = false
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().heightIn(min = Dimens.TouchTarget)
                             ) {
                                 Text("$cName ($cCode)", modifier = Modifier.fillMaxWidth())
                             }
@@ -381,7 +435,10 @@ fun TripFormScreen(
     }
 
     if (selectingDate != null) {
-        val datePickerState = rememberDatePickerState()
+        // Open the picker on the date already chosen (or the start date when picking the end).
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = parseDateMillis(if (selectingDate == "start") start else end.ifBlank { start })
+        )
         DatePickerDialog(
             onDismissRequest = { selectingDate = null },
             confirmButton = {
@@ -408,6 +465,12 @@ fun TripFormScreen(
             DatePicker(state = datePickerState)
         }
     }
+}
+
+private fun parseDateMillis(value: String): Long? = try {
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(value)?.time
+} catch (_: java.text.ParseException) {
+    null
 }
 
 private fun formatDateFromMillis(millis: Long): String {

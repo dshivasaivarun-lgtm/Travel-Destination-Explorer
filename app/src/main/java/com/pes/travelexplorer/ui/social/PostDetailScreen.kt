@@ -1,5 +1,21 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploAvatar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,8 +55,25 @@ class PostDetailViewModel(
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    val currentUid: String? get() = repository.currentUid
+
     init {
         loadPostAndComments()
+    }
+
+    fun changeAudience(visibility: String) {
+        viewModelScope.launch {
+            repository.updatePostVisibility(postId, visibility).fold(
+                onSuccess = {
+                    _post.value = _post.value?.copy(visibility = visibility)
+                    _message.value = null
+                },
+                onFailure = { _message.value = "Could not change the audience. Please try again." }
+            )
+        }
     }
 
     fun loadPostAndComments() {
@@ -86,99 +119,125 @@ fun PostDetailScreen(
     val loading by viewModel.loading.collectAsState()
 
     var commentText by remember { mutableStateOf("") }
+    val message by viewModel.message.collectAsState()
+    var choosingAudience by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Post Discussion", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        },
+        topBar = { ExploTopBar(title = "Post Discussion", onBack = onBack) },
         bottomBar = {
-            Surface(
-                tonalElevation = 8.dp,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = commentText,
-                        onValueChange = { commentText = it },
-                        placeholder = { Text("Write a comment...") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(24.dp),
-                        singleLine = true
-                    )
-                    IconButton(
-                        onClick = {
+            if (post != null) {
+                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(Dimens.SpaceMd),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
+                    ) {
+                        val send = {
                             if (commentText.isNotBlank()) {
                                 viewModel.addComment(commentText)
                                 commentText = ""
                             }
-                        },
-                        colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onPrimary)
+                        }
+                        OutlinedTextField(
+                            value = commentText,
+                            onValueChange = { commentText = it },
+                            placeholder = { Text("Write a comment...") },
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send() })
+                        )
+                        FilledIconButton(onClick = { send() }, enabled = commentText.isNotBlank()) {
+                            Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                        }
                     }
                 }
             }
         }
     ) { padding ->
         if (loading && post == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
+            ExploSkeletonList(
+                modifier = Modifier.padding(padding).padding(Dimens.ScreenPadding),
+                rows = 3,
+                rowHeight = 96.dp,
+                description = "Loading post"
+            )
         } else if (post == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("Post not found.", style = MaterialTheme.typography.bodyLarge)
-            }
+            ExploEmptyState(
+                icon = Icons.Default.SearchOff,
+                title = "Post not found.",
+                message = "It may have been removed, or you may not have access to it.",
+                actionLabel = "Try again",
+                onAction = { viewModel.loadPostAndComments() },
+                modifier = Modifier.padding(padding)
+            )
         } else {
             val p = post!!
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(padding),
+                contentPadding = PaddingValues(Dimens.ScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
             ) {
                 item {
                     PostCard(post = p)
                 }
 
+                message?.let { text -> item { SocialMessage(text, isError = true) } }
+
+                if (p.authorUid == viewModel.currentUid) {
+                    item {
+                        OutlinedButton(onClick = { choosingAudience = true }) { Text("Change audience") }
+                    }
+                }
+
                 item {
-                    Text("Comments (${comments.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Comments (${comments.size})", style = MaterialTheme.typography.titleMedium)
                 }
 
                 if (comments.isEmpty()) {
                     item {
-                        Text("No comments yet. Start the conversation!", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No comments yet. Start the conversation!", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     items(comments, key = { it.commentId }) { comment ->
                         ExploCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(
+                            Row(
                                 modifier = Modifier
-                                    .padding(14.dp)
+                                    .padding(Dimens.SpaceMd)
                                     .fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
                             ) {
-                                Text(comment.authorName.ifBlank { "Traveler" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                                Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                ExploAvatar(emoji = comment.authorAvatarEmoji, size = 32.dp)
+                                Column(verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
+                                    Text(comment.authorName.ifBlank { "Traveler" }, style = MaterialTheme.typography.titleSmall)
+                                    Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    val shown = post
+    if (choosingAudience && shown != null) {
+        AlertDialog(
+            onDismissRequest = { choosingAudience = false },
+            title = { Text("Who can see this post") },
+            text = {
+                AudienceChips(selected = shown.visibility) {
+                    choosingAudience = false
+                    if (it != shown.visibility) viewModel.changeAudience(it)
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { choosingAudience = false }) { Text("Cancel") } }
+        )
     }
 }

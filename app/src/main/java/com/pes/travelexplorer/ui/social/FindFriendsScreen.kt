@@ -1,5 +1,15 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,122 +57,105 @@ fun FindFriendsScreen(
 
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Find Travelers & Friends", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
+        topBar = { ExploTopBar(title = "Find People", subtitle = "Search travelers and add friends", onBack = onBack) }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        viewModel.search(it)
+                    },
+                    label = { Text("Search by username or name...") },
+                    leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = {
+                                searchQuery = ""
+                                viewModel.search("")
+                            }) { Icon(Icons.Default.Close, contentDescription = "Clear search") }
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large
+                )
+            }
+
             // Display Current User's Profile / Username Banner
             currentUserProfile?.let { myProf ->
-                ExploCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                item {
+                    ExploCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        ExploAvatar(
-                            emoji = myProf.safeAvatarEmoji(),
-                            size = 44.dp
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Your Profile Username", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f))
-                            Text("@${myProf.username.ifBlank { "traveler" }} (${myProf.displayName.ifBlank { "Traveler" }})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Row(
+                            modifier = Modifier.padding(Dimens.SpaceMd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
+                        ) {
+                            ExploAvatar(emoji = myProf.safeAvatarEmoji(), size = 44.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Your Profile Username", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text("@${myProf.username.ifBlank { "traveler" }} (${myProf.displayName.ifBlank { "Traveler" }})", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
                         }
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = {
-                    searchQuery = it
-                    viewModel.search(it)
-                },
-                label = { Text("Search by username or name...") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            )
-
             msg?.let {
-                Text(text = it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                item { SocialMessage(it) }
             }
 
             if (loading) {
-                Box(modifier = Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                item { ExploSkeletonList(rows = 3, description = "Searching") }
             } else if (results.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (searchQuery.isBlank()) "Type a username or display name to discover fellow travelers." else "No travelers found matching '$searchQuery'.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                item {
+                    ExploEmptyState(
+                        icon = Icons.Default.PersonSearch,
+                        title = if (searchQuery.isBlank()) "Discover fellow travelers" else "No travelers found",
+                        message = if (searchQuery.isBlank()) "Type a username or display name." else "Nothing matches '$searchQuery'."
                     )
                 }
             } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(results, key = { it.uid }) { user ->
-                        val relation = statuses[user.uid]?.status ?: FriendshipStatus.NOT_FRIENDS
-                        val pendingIncoming = statuses[user.uid]?.pendingRequest
-                        ExploCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .padding(16.dp)
-                                    .fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    ExploAvatar(emoji = user.safeAvatarEmoji(), size = 40.dp)
-                                    Column {
-                                        Text(text = user.displayName.ifBlank { "Traveler" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                        Text(text = "@${user.username.ifBlank { "user" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                items(results, key = { it.uid }) { user ->
+                    val relation = statuses[user.uid]?.status ?: FriendshipStatus.NOT_FRIENDS
+                    val pendingIncoming = statuses[user.uid]?.pendingRequest
+                    ExploCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .padding(Dimens.SpaceMd)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ExploAvatar(emoji = user.safeAvatarEmoji(), size = 44.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = user.displayName.ifBlank { "Traveler" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(text = "@${user.username.ifBlank { "user" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
 
-                                when (relation) {
-                                    FriendshipStatus.FRIENDS -> OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) { Text("Friends") }
-                                    FriendshipStatus.REQUEST_SENT -> OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) { Text("Requested") }
-                                    FriendshipStatus.REQUEST_RECEIVED -> Button(
-                                        onClick = { viewModel.acceptRequest(user.uid) },
-                                        enabled = pendingIncoming != null,
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) { Text("Accept Request") }
-                                    FriendshipStatus.BLOCKED -> OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) { Text("Unavailable") }
-                                    else -> Button(
-                                        onClick = { viewModel.sendRequest(user) },
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Add Friend")
-                                    }
+                            when (relation) {
+                                FriendshipStatus.FRIENDS -> OutlinedButton(onClick = {}, enabled = false) { Text("Friends") }
+                                FriendshipStatus.REQUEST_SENT -> OutlinedButton(onClick = {}, enabled = false) { Text("Requested") }
+                                FriendshipStatus.REQUEST_RECEIVED -> Button(
+                                    onClick = { viewModel.acceptRequest(user.uid) },
+                                    enabled = pendingIncoming != null
+                                ) { Text("Accept") }
+                                FriendshipStatus.BLOCKED -> OutlinedButton(onClick = {}, enabled = false) { Text("Unavailable") }
+                                else -> Button(onClick = { viewModel.sendRequest(user) }) {
+                                    Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(Dimens.IconSm))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Friend")
                                 }
                             }
                         }

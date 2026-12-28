@@ -1,5 +1,14 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.components.ExploAvatar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.People
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -109,81 +118,65 @@ fun FriendsScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("My Friends (${friends.size})", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
+        topBar = { ExploTopBar(title = "My Friends (${friends.size})", onBack = onBack) }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = { Text("Search friends...") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            )
-
-            message?.let {
-                Text(text = it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search friends...") },
+                    leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large
+                )
             }
 
-            if (loading) {
-                Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
+            message?.let {
+                item { SocialMessage(it) }
+            }
+
+            if (loading && friends.isEmpty()) {
+                item { ExploSkeletonList(rows = 4, description = "Loading friends") }
             } else if (filteredFriends.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("No friends found.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(4.dp))
-                        Text("Connect with fellow travelers to share journeys.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                item {
+                    ExploEmptyState(
+                        icon = Icons.Default.People,
+                        title = "No friends found.",
+                        message = if (friends.isEmpty()) "Connect with fellow travelers to share journeys." else "No friend matches '$searchQuery'."
+                    )
                 }
             } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(filteredFriends, key = { it.uid }) { friend ->
-                        ExploCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { onOpenProfile(friend.uid) }
+                items(filteredFriends, key = { it.uid }) { friend ->
+                    ExploCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onOpenProfile(friend.uid) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .padding(start = Dimens.SpaceMd, top = Dimens.SpaceMd, bottom = Dimens.SpaceMd, end = Dimens.SpaceXs)
+                                .fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .padding(16.dp)
-                                    .fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = friend.displayName.ifBlank { "Traveler" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                    Text(text = "@${friend.username.ifBlank { "user" }} • ${friend.homeCity.ifBlank { "Global Explorer" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                            ExploAvatar(emoji = friend.safeAvatarEmoji(), size = 44.dp)
+                            Spacer(Modifier.width(Dimens.SpaceMd))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = friend.displayName.ifBlank { "Traveler" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(text = "@${friend.username.ifBlank { "user" }} • ${friend.homeCity.ifBlank { "Global Explorer" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    IconButton(onClick = { friendToRemove = friend }) {
-                                        Icon(imageVector = Icons.Default.PersonRemove, contentDescription = "Remove Friend", tint = MaterialTheme.colorScheme.error)
-                                    }
-                                    IconButton(onClick = { friendToBlock = friend }) {
-                                        Icon(imageVector = Icons.Default.Block, contentDescription = "Block User", tint = MaterialTheme.colorScheme.error)
-                                    }
-                                }
+                            IconButton(onClick = { friendToRemove = friend }) {
+                                Icon(imageVector = Icons.Default.PersonRemove, contentDescription = "Remove Friend", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { friendToBlock = friend }) {
+                                Icon(imageVector = Icons.Default.Block, contentDescription = "Block User", tint = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -193,50 +186,28 @@ fun FriendsScreen(
     }
 
     friendToRemove?.let { friend ->
-        AlertDialog(
-            onDismissRequest = { friendToRemove = null },
-            title = { Text("Remove Friend", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to remove ${friend.displayName} from your friends list?") },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = {
-                        viewModel.removeFriend(friend.uid)
-                        friendToRemove = null
-                    }
-                ) {
-                    Text("Remove")
-                }
+        ExploConfirmDialog(
+            title = "Remove Friend",
+            message = "Are you sure you want to remove ${friend.displayName} from your friends list?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                viewModel.removeFriend(friend.uid)
+                friendToRemove = null
             },
-            dismissButton = {
-                TextButton(onClick = { friendToRemove = null }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { friendToRemove = null }
         )
     }
 
     friendToBlock?.let { user ->
-        AlertDialog(
-            onDismissRequest = { friendToBlock = null },
-            title = { Text("Block User", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to block ${user.displayName}? They will no longer be able to view your profile, posts, or send requests.") },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = {
-                        viewModel.blockUser(user.uid)
-                        friendToBlock = null
-                    }
-                ) {
-                    Text("Block")
-                }
+        ExploConfirmDialog(
+            title = "Block User",
+            message = "Are you sure you want to block ${user.displayName}? They will no longer be able to view your profile, posts, or send requests.",
+            confirmLabel = "Block",
+            onConfirm = {
+                viewModel.blockUser(user.uid)
+                friendToBlock = null
             },
-            dismissButton = {
-                TextButton(onClick = { friendToBlock = null }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { friendToBlock = null }
         )
     }
 }

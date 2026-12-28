@@ -1,5 +1,7 @@
 package com.pes.travelexplorer.ui.factory
 
+import com.pes.travelexplorer.ui.explorer.RegionDetailViewModel
+import com.pes.travelexplorer.ui.explorer.ExplorationProgressViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.pes.travelexplorer.data.local.AppDatabase
@@ -43,6 +45,17 @@ class AppViewModelFactory(
             modelClass.isAssignableFrom(CountryExplorerViewModel::class.java) -> {
                 CountryExplorerViewModel(
                     stateTravelRepository = StateTravelRepository(database.stateTravelDao())
+                ) as T
+            }
+
+            modelClass.isAssignableFrom(ExplorationProgressViewModel::class.java) -> {
+                ExplorationProgressViewModel(StateTravelRepository(database.stateTravelDao())) as T
+            }
+
+            modelClass.isAssignableFrom(RegionDetailViewModel::class.java) -> {
+                RegionDetailViewModel(
+                    database.regionDao(),
+                    StateTravelRepository(database.stateTravelDao())
                 ) as T
             }
 

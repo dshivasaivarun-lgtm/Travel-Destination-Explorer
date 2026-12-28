@@ -1,5 +1,16 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
+import com.google.gson.Gson
+import com.pes.travelexplorer.data.model.ReviewFormData
+import com.pes.travelexplorer.ui.components.ExploErrorState
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.theme.Dimens
+import com.pes.travelexplorer.ui.theme.RatingGold
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +38,11 @@ import com.pes.travelexplorer.ui.components.ExploCard
 import com.pes.travelexplorer.ui.components.ExploSectionHeader
 import kotlinx.coroutines.launch
 
+private val reviewFormSaver = Saver<ReviewFormData?, String>(
+    save = { value -> value?.let { Gson().toJson(it) }.orEmpty() },
+    restore = { json -> if (json.isEmpty()) null else Gson().fromJson(json, ReviewFormData::class.java) }
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DestinationReviewsSection(
@@ -44,10 +60,14 @@ fun DestinationReviewsSection(
     var reviews by remember { mutableStateOf<List<DestinationReview>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf("Newest") }
+    var loadFailed by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
 
     fun refreshReviews() {
         if (destinationId.isBlank()) return
         loading = true
+        loadFailed = false
         scope.launch {
             repository.getDestinationReviews(destinationId).fold(
                 onSuccess = { list ->
@@ -56,6 +76,7 @@ fun DestinationReviewsSection(
                 },
                 onFailure = {
                     loading = false
+                    loadFailed = true
                 }
             )
         }
@@ -65,13 +86,21 @@ fun DestinationReviewsSection(
         refreshReviews()
     }
 
-    var showDialog by remember { mutableStateOf(initialOpenReview) }
-    var editingReview by remember { mutableStateOf<DestinationReview?>(null) }
-    var rating by remember { mutableIntStateOf(5) }
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
+    // The form survives rotation; a null value means it is closed.
+    var form by rememberSaveable(stateSaver = reviewFormSaver) {
+        mutableStateOf(if (initialOpenReview) ReviewFormData() else null)
+    }
+    var original by rememberSaveable(stateSaver = reviewFormSaver) {
+        mutableStateOf(if (initialOpenReview) ReviewFormData() else null)
+    }
     var submitError by remember { mutableStateOf<String?>(null) }
-    val draft = remember { RecommendationDraft() }
+
+    fun openForm(data: ReviewFormData) {
+        notice = null
+        submitError = if (currentUid.isNullOrBlank()) "Please sign in to write a review." else null
+        original = data
+        form = data
+    }
 
     var deletingReviewId by remember { mutableStateOf<String?>(null) }
     var reportingReviewId by remember { mutableStateOf<String?>(null) }
@@ -106,24 +135,15 @@ fun DestinationReviewsSection(
 
             Button(
                 onClick = {
-                    if (currentUid.isNullOrBlank()) {
-                        submitError = "Please sign in to write a review."
-                    } else {
-                        submitError = null
-                    }
-                    editingReview = null
-                    rating = 5
-                    title = ""
-                    description = ""
-                    draft.clear()
-                    showDialog = true
+                    openForm(ReviewFormData())
                 },
-                shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("Write Review", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Write Review")
             }
         }
+
+        notice?.let { SocialMessage(it) }
 
         DestinationRecommendationsCard(reviews)
 
@@ -151,12 +171,12 @@ fun DestinationReviewsSection(
                                     Icon(
                                         imageVector = Icons.Default.Star,
                                         contentDescription = null,
-                                        tint = if (i < averageRating.toInt()) Color(0xFFFFC107) else Color.LightGray,
+                                        tint = if (i < averageRating.toInt()) RatingGold else MaterialTheme.colorScheme.outlineVariant,
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
-                            Text("$totalReviews verified reviews", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (totalReviews == 1) "1 review" else "$totalReviews reviews", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         // Rating distribution bars
@@ -172,7 +192,7 @@ fun DestinationReviewsSection(
                                     LinearProgressIndicator(
                                         progress = { fraction },
                                         modifier = Modifier.width(90.dp).height(6.dp),
-                                        color = Color(0xFFFFC107),
+                                        color = RatingGold,
                                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                                     )
                                     Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -187,7 +207,7 @@ fun DestinationReviewsSection(
         // Sort Filter Chips
         if (totalReviews > 1) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -196,7 +216,7 @@ fun DestinationReviewsSection(
                     FilterChip(
                         selected = sortBy == sortOption,
                         onClick = { sortBy = sortOption },
-                        label = { Text(sortOption, fontSize = 11.sp) }
+                        label = { Text(sortOption) }
                     )
                 }
             }
@@ -206,21 +226,17 @@ fun DestinationReviewsSection(
             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
             }
+        } else if (loadFailed && reviews.isEmpty()) {
+            ExploErrorState(
+                title = "Couldn't load reviews",
+                message = "Check your connection and try again.",
+                onRetry = { refreshReviews() }
+            )
         } else if (sortedReviews.isEmpty()) {
             ExploCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    if (currentUid.isNullOrBlank()) {
-                        submitError = "Please sign in to write a review."
-                    } else {
-                        submitError = null
-                    }
-                    editingReview = null
-                    rating = 5
-                    title = ""
-                    description = ""
-                    draft.clear()
-                    showDialog = true
+                    openForm(ReviewFormData())
                 }
             ) {
                 Box(
@@ -250,6 +266,7 @@ fun DestinationReviewsSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
+                                    modifier = Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -268,12 +285,15 @@ fun DestinationReviewsSection(
                                     }
                                 }
 
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "Rated ${rev.rating} of 5" },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     repeat(rev.rating) {
                                         Icon(
                                             imageVector = Icons.Default.Star,
                                             contentDescription = null,
-                                            tint = Color(0xFFFFC107),
+                                            tint = RatingGold,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
@@ -310,14 +330,13 @@ fun DestinationReviewsSection(
                                                 repository.likeReview(rev.reviewId)
                                                 refreshReviews()
                                             }
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                        }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.FavoriteBorder,
                                             contentDescription = "Like",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(Dimens.IconSm)
                                         )
                                     }
                                     Text("${rev.likeCount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -327,29 +346,21 @@ fun DestinationReviewsSection(
                                     if (isOwnReview) {
                                         IconButton(
                                             onClick = {
-                                                editingReview = rev
-                                                rating = rev.rating
-                                                title = rev.title
-                                                description = rev.reviewText
-                                                draft.load(rev.recommendations)
-                                                showDialog = true
-                                            },
-                                            modifier = Modifier.size(32.dp)
+                                                openForm(ReviewFormData.from(rev))
+                                            }
                                         ) {
-                                            Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                            Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Dimens.IconSm))
                                         }
                                         IconButton(
-                                            onClick = { deletingReviewId = rev.reviewId },
-                                            modifier = Modifier.size(32.dp)
+                                            onClick = { deletingReviewId = rev.reviewId }
                                         ) {
-                                            Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                            Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(Dimens.IconSm))
                                         }
                                     } else {
                                         IconButton(
-                                            onClick = { reportingReviewId = rev.reviewId },
-                                            modifier = Modifier.size(32.dp)
+                                            onClick = { reportingReviewId = rev.reviewId }
                                         ) {
-                                            Icon(imageVector = Icons.Default.Flag, contentDescription = "Report", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                            Icon(imageVector = Icons.Default.Flag, contentDescription = "Report", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(Dimens.IconSm))
                                         }
                                     }
                                 }
@@ -361,119 +372,57 @@ fun DestinationReviewsSection(
         }
     }
 
-    // Write / Edit Review Dialog
-    if (showDialog) {
-        val isEditing = editingReview != null
-        val recError = draft.toModel().prepared().validationError()
-        AlertDialog(
-            onDismissRequest = { showDialog = false },
-            title = { Text(if (isEditing) "Edit Your Review" else "Rate & Review $destinationName", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (submitError != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = submitError.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(8.dp)
-                            )
-                        }
-                    }
-
-                    Text("Rating: $rating / 5 stars")
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (i in 1..5) {
-                            IconButton(onClick = { rating = i }) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = if (i <= rating) Color(0xFFFFC107) else Color.LightGray
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Review Title (e.g. Incredible journey)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { if (it.length <= 500) description = it },
-                        label = { Text("Your detailed feedback (min 10 chars)...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
-                        shape = RoundedCornerShape(12.dp),
-                        supportingText = { Text("${description.length}/500") }
-                    )
-
-                    RecommendationsForm(draft)
-                    if (recError != null) {
-                        Text(recError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+    // Full-screen write / edit form
+    form?.let { data ->
+        ReviewFormDialog(
+            destinationName = destinationName,
+            destinationType = destinationType,
+            data = data,
+            original = original ?: data,
+            submitting = submitting,
+            error = submitError,
+            onChange = { form = it },
+            onClose = {
+                form = null
+                submitError = null
             },
-            confirmButton = {
-                Button(
-                    enabled = title.isNotBlank() && description.length >= 10 && recError == null,
-                    onClick = {
-                        if (currentUid.isNullOrBlank()) {
-                            submitError = "You must be signed in to submit a review."
-                            return@Button
-                        }
-                        scope.launch {
-                            val res = if (isEditing && editingReview != null) {
-                                repository.editReview(editingReview!!.reviewId, rating, title, description, draft.toModel())
-                            } else {
-                                val review = DestinationReview(
-                                    destinationId = destinationId,
-                                    destinationType = destinationType,
-                                    destinationName = destinationName,
-                                    rating = rating,
-                                    title = title.trim(),
-                                    reviewText = description.trim(),
-                                    recommendations = draft.toModel()
-                                )
-                                onAddReview(review)
-                                repository.submitReview(review).map { Unit }
-                            }
-                            res.fold(
-                                onSuccess = {
-                                    showDialog = false
-                                    title = ""
-                                    description = ""
-                                    editingReview = null
-                                    submitError = null
-                                    refreshReviews()
-                                },
-                                onFailure = { err ->
-                                    submitError = err.localizedMessage ?: "Failed to submit review."
-                                }
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(if (isEditing) "Update Review" else "Submit Review")
+            onSubmit = submit@{
+                if (currentUid.isNullOrBlank()) {
+                    submitError = "You must be signed in to submit a review."
+                    return@submit
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDialog = false }) {
-                    Text("Cancel")
+                // Set before the coroutine starts, so a second tap cannot submit twice.
+                if (submitting) return@submit
+                submitting = true
+                submitError = null
+                scope.launch {
+                    val reviewId = data.reviewId
+                    val res = if (reviewId != null) {
+                        repository.editReview(reviewId, data.rating, data.title, data.text, data.recommendations)
+                    } else {
+                        val review = DestinationReview(
+                            destinationId = destinationId,
+                            destinationType = destinationType,
+                            destinationName = destinationName,
+                            rating = data.rating,
+                            title = data.title.trim(),
+                            reviewText = data.text.trim(),
+                            recommendations = data.recommendations
+                        )
+                        onAddReview(review)
+                        repository.submitReview(review).map { Unit }
+                    }
+                    submitting = false
+                    res.fold(
+                        onSuccess = {
+                            form = null
+                            notice = if (reviewId != null) "Review updated." else "Review published."
+                            refreshReviews()
+                        },
+                        onFailure = { err ->
+                            submitError = err.localizedMessage ?: "Failed to submit review."
+                        }
+                    )
                 }
             }
         )
@@ -481,31 +430,22 @@ fun DestinationReviewsSection(
 
     // Delete Confirmation Dialog
     if (deletingReviewId != null) {
-        AlertDialog(
-            onDismissRequest = { deletingReviewId = null },
-            title = { Text("Delete Review") },
-            text = { Text("Are you sure you want to delete your review? This action cannot be undone.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val rId = deletingReviewId
-                        deletingReviewId = null
-                        if (rId != null) {
-                            scope.launch {
-                                repository.deleteReview(rId)
-                                refreshReviews()
-                            }
-                        }
+        ExploConfirmDialog(
+            title = "Delete Review",
+            message = "Are you sure you want to delete your review? This action cannot be undone.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                val rId = deletingReviewId
+                deletingReviewId = null
+                if (rId != null) {
+                    scope.launch {
+                        repository.deleteReview(rId)
+                            .onFailure { notice = it.localizedMessage ?: "Failed to delete review." }
+                        refreshReviews()
                     }
-                ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { deletingReviewId = null }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { deletingReviewId = null }
         )
     }
 
@@ -536,7 +476,10 @@ fun DestinationReviewsSection(
                         reportReason = ""
                         if (rId != null) {
                             scope.launch {
-                                repository.reportReview(rId, reason)
+                                repository.reportReview(rId, reason).fold(
+                                    onSuccess = { notice = "Report submitted." },
+                                    onFailure = { notice = it.localizedMessage ?: "Failed to submit report." }
+                                )
                             }
                         }
                     }

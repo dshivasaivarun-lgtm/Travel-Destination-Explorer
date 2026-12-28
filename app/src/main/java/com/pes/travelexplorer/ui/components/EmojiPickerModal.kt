@@ -1,7 +1,9 @@
 package com.pes.travelexplorer.ui.components
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -73,7 +75,7 @@ fun EmojiPickerModal(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -92,13 +94,6 @@ fun EmojiPickerModal(
                     }
                 }
 
-                Text(
-                    text = "Selected Avatar: $selectedEmoji",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
                 // Category Chips
                 Row(
                     modifier = Modifier
@@ -110,7 +105,7 @@ fun EmojiPickerModal(
                         FilterChip(
                             selected = selectedCategoryIndex == index,
                             onClick = { selectedCategoryIndex = index },
-                            label = { Text(name, fontSize = 12.sp) }
+                            label = { Text(name, style = MaterialTheme.typography.labelMedium) }
                         )
                     }
                 }
@@ -118,7 +113,7 @@ fun EmojiPickerModal(
                 // Grid of Emojis for Active Category
                 Box(modifier = Modifier.height(200.dp)) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
+                        columns = GridCells.Adaptive(minSize = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
@@ -129,7 +124,7 @@ fun EmojiPickerModal(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .then(
                                         if (isSelected) {
@@ -138,7 +133,7 @@ fun EmojiPickerModal(
                                             Modifier
                                         }
                                     )
-                                    .clickable { selectedEmoji = emoji }
+                                    .selectable(selected = isSelected, role = Role.RadioButton) { selectedEmoji = emoji }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(text = emoji, fontSize = 22.sp, textAlign = TextAlign.Center)
@@ -152,9 +147,9 @@ fun EmojiPickerModal(
         confirmButton = {
             Button(
                 onClick = { onSaveEmoji(selectedEmoji) },
-                shape = RoundedCornerShape(10.dp)
+                shape = MaterialTheme.shapes.medium
             ) {
-                Text("Save Avatar", fontWeight = FontWeight.Bold)
+                Text("Save Avatar")
             }
         },
         dismissButton = {

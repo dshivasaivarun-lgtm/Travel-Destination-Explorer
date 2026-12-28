@@ -1,5 +1,7 @@
 package com.pes.travelexplorer.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -55,7 +57,9 @@ fun DestinationPhoto(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(200.dp),
+                    .height(200.dp)
+                    .clip(MaterialTheme.shapes.large)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -74,7 +78,8 @@ fun DestinationPhoto(
                     contentDescription = photo.caption,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp),
+                        .height(200.dp)
+                        .clip(MaterialTheme.shapes.large),
                     contentScale = ContentScale.Crop,
                     loading = placeholder(android.R.drawable.ic_menu_gallery),
                     failure = placeholder { PhotoUnavailable() }
@@ -89,9 +94,15 @@ private fun PhotoUnavailable() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(200.dp),
+            .height(200.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        Text(stringResource(R.string.photo_unavailable), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            stringResource(R.string.photo_unavailable),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

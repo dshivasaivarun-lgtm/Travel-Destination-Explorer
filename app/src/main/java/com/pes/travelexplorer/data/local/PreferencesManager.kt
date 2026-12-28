@@ -39,6 +39,19 @@ class PreferencesManager(context: Context) {
 
     fun getRegion(): String = preferences.getString("explore_region", "All") ?: "All"
 
+    fun saveExploreMode(mode: String) {
+        preferences.edit().putString("explore_mode", mode).apply()
+    }
+
+    fun getExploreMode(): String = preferences.getString("explore_mode", "World") ?: "World"
+
+    /** The Country Explorer selection as alpha-2, or "" for none. */
+    fun saveExplorerCountry(countryCode: String) {
+        preferences.edit().putString("explorer_country", countryCode).apply()
+    }
+
+    fun getExplorerCountry(): String = preferences.getString("explorer_country", "") ?: ""
+
     fun addRecentlyViewed(cca3: String) {
         if (cca3.isBlank()) return
         val current = getRecentlyViewed().toMutableList()

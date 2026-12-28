@@ -1,5 +1,15 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -82,91 +92,70 @@ fun NotificationsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Notifications (${unreadCount} unread)", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            ExploTopBar(
+                title = "Notifications",
+                subtitle = "$unreadCount unread",
+                onBack = onBack,
                 actions = {
                     if (unreadCount > 0) {
                         TextButton(onClick = { viewModel.markAllAsRead() }) {
                             Text("Mark All Read")
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                }
             )
         }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
         ) {
-            if (loading) {
-                Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
+            if (loading && notifications.isEmpty()) {
+                item { ExploSkeletonList(rows = 5, description = "Loading notifications") }
             } else if (notifications.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(imageVector = Icons.Default.NotificationsNone, contentDescription = null, modifier = Modifier.size(60.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                        Spacer(Modifier.height(8.dp))
-                        Text("No notifications yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                item {
+                    ExploEmptyState(
+                        icon = Icons.Default.NotificationsNone,
+                        title = "No notifications yet.",
+                        message = "Friend requests, likes and comments show up here."
+                    )
                 }
             } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(notifications, key = { it.notificationId }) { notif ->
-                        ExploCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                if (!notif.isRead) viewModel.markAsRead(notif.notificationId)
-                                onNavigateToDetail(notif.type, notif.relatedId)
-                            }
+                items(notifications, key = { it.notificationId }) { notif ->
+                    ExploCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = if (notif.isRead) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer,
+                        onClick = {
+                            if (!notif.isRead) viewModel.markAsRead(notif.notificationId)
+                            onNavigateToDetail(notif.type, notif.relatedId)
+                        }
+                    ) {
+                        val content = if (notif.isRead) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer
+                        Row(
+                            modifier = Modifier
+                                .padding(start = Dimens.SpaceMd, top = Dimens.SpaceSm, bottom = Dimens.SpaceSm, end = Dimens.SpaceXs)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .padding(16.dp)
-                                    .fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (!notif.isRead) {
-                                        Surface(
-                                            modifier = Modifier.size(10.dp),
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary
-                                        ) {}
-                                    }
-                                    Column {
-                                        val text = when (notif.type) {
-                                            "FRIEND_REQUEST" -> "${notif.actorName} sent you a friend request."
-                                            "FRIEND_ACCEPT" -> "${notif.actorName} accepted your friend request."
-                                            "POST_LIKE" -> "${notif.actorName} liked your post."
-                                            "POST_COMMENT" -> "${notif.actorName} commented on your post."
-                                            else -> "${notif.actorName} interacted with your profile."
-                                        }
-                                        Text(text, fontWeight = if (!notif.isRead) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium)
-                                        Text("Tap to view", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
+                            val (icon, text) = when (notif.type) {
+                                "FRIEND_REQUEST" -> Icons.Default.PersonAdd to "${notif.actorName} sent you a friend request."
+                                "FRIEND_ACCEPT" -> Icons.Default.People to "${notif.actorName} accepted your friend request."
+                                "POST_LIKE" -> Icons.Default.Favorite to "${notif.actorName} liked your post."
+                                "POST_COMMENT" -> Icons.Default.ChatBubbleOutline to "${notif.actorName} commented on your post."
+                                else -> Icons.Default.Notifications to "${notif.actorName} interacted with your profile."
+                            }
+                            Icon(icon, contentDescription = if (notif.isRead) null else "Unread", tint = MaterialTheme.colorScheme.primary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text, fontWeight = if (!notif.isRead) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium, color = content)
+                                Text("Tap to view", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary.takeIf { notif.isRead } ?: content)
+                            }
 
-                                IconButton(onClick = { viewModel.deleteNotification(notif.notificationId) }) {
-                                    Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                            IconButton(onClick = { viewModel.deleteNotification(notif.notificationId) }) {
+                                Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete", tint = content.copy(alpha = 0.6f))
                             }
                         }
                     }

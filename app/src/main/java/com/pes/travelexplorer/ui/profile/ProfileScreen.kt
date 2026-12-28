@@ -1,6 +1,8 @@
 package com.pes.travelexplorer.ui.profile
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,7 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
@@ -17,7 +18,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pes.travelexplorer.data.local.JournalEntity
@@ -29,11 +29,15 @@ import com.pes.travelexplorer.data.repository.SocialRepository
 import com.pes.travelexplorer.ui.components.EmojiPickerModal
 import com.pes.travelexplorer.ui.components.ExploAvatar
 import com.pes.travelexplorer.ui.components.ExploCard
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
+import com.pes.travelexplorer.ui.theme.RatingGold
 import com.pes.travelexplorer.ui.components.ExploSectionHeader
 import com.pes.travelexplorer.ui.components.ExploStatCard
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(
     visitedList: List<JournalEntity> = emptyList(),
@@ -43,7 +47,8 @@ fun ProfileScreen(
     onEditProfile: () -> Unit = {},
     onSignIn: () -> Unit = {},
     onLogout: () -> Unit = {},
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    explorationProgress: @Composable () -> Unit = {}
 ) {
     val visitedCount = remember(visitedList) { visitedList.map { it.cca3 }.toSet().size }
     val wishlistCount = wishlist.size
@@ -85,23 +90,16 @@ fun ProfileScreen(
     var customCode by remember { mutableStateOf("IN") }
     var customName by remember { mutableStateOf("India") }
     var showLogoutConfirmation by remember { mutableStateOf(false) }
+    var reviewPendingDelete by remember { mutableStateOf<String?>(null) }
 
     val scrollState = rememberScrollState()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Personal Dashboard", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(if (isGuest) "Guest Mode" else (userProfile?.displayName?.ifBlank { currentUser?.email } ?: currentUser?.email ?: "World & Country Tracking"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            ExploTopBar(
+                title = "Personal Dashboard",
+                subtitle = if (isGuest) "Guest Mode" else (userProfile?.displayName?.ifBlank { currentUser?.email } ?: currentUser?.email ?: "World & Country Tracking"),
+                onBack = onBack,
                 actions = {
                     if (!isGuest) {
                         IconButton(onClick = onEditProfile) {
@@ -111,11 +109,7 @@ fun ProfileScreen(
                     IconButton(onClick = { showLogoutConfirmation = true }) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = MaterialTheme.colorScheme.error)
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
+                }
             )
         }
     ) { paddingValues ->
@@ -123,6 +117,8 @@ fun ProfileScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .imePadding()
                 .verticalScroll(scrollState)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -131,7 +127,7 @@ fun ProfileScreen(
             if (isGuest) {
                 ExploCard(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -141,12 +137,12 @@ fun ProfileScreen(
                             text = "Browsing as Guest",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
                             text = "Sign in to connect with friends, share travel stories, and sync your profile across devices.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Button(
                             onClick = onSignIn,
@@ -240,37 +236,32 @@ fun ProfileScreen(
 
             // Social Stats Row (Friends & Reviews)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
             ) {
                 ExploStatCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     title = "Friends",
                     value = if (isGuest) "0" else (userProfile?.friendCount?.takeIf { it > 0 }?.toString() ?: friendsCount.toString()),
                     icon = Icons.Default.People
                 )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(enabled = !isGuest) {
-                            val uid = currentUser?.uid
-                            if (uid != null) {
-                                scope.launch {
-                                    repository.getUserReviews(uid).onSuccess { list ->
-                                        myReviews = list
-                                    }
-                                    showMyReviewsDialog = true
+                ExploStatCard(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    title = "Reviews",
+                    value = if (isGuest) "0" else (userProfile?.reviewCount ?: 0).toString(),
+                    icon = Icons.Default.Star,
+                    onClick = if (isGuest) null else ({
+                        val uid = currentUser?.uid
+                        if (uid != null) {
+                            scope.launch {
+                                repository.getUserReviews(uid).onSuccess { list ->
+                                    myReviews = list
                                 }
+                                showMyReviewsDialog = true
                             }
                         }
-                ) {
-                    ExploStatCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = "Reviews",
-                        value = if (isGuest) "0" else (userProfile?.reviewCount ?: 0).toString(),
-                        icon = Icons.Default.Star
-                    )
-                }
+                    })
+                )
             }
 
             // Travel Summary & Tracking Dashboard
@@ -285,34 +276,34 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ExploStatCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         title = "Visited Countries",
                         value = visitedCount.toString(),
                         icon = Icons.Default.Flight
                     )
                     ExploStatCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         title = "Wishlist Places",
                         value = wishlistCount.toString(),
                         icon = Icons.Default.Favorite
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ExploStatCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         title = "Planned Trips",
                         value = tripsCount.toString(),
                         icon = Icons.Default.FlightTakeoff
                     )
                     ExploStatCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         title = "Logged Memories",
                         value = memoriesCount.toString(),
                         icon = Icons.Default.Book
@@ -320,9 +311,11 @@ fun ProfileScreen(
                 }
             }
 
+            explorationProgress()
+
             // Country Explorer Button
             Button(
-                onClick = { showCountryPicker = true },
+                onClick = { showCountryPicker = !showCountryPicker },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -334,7 +327,9 @@ fun ProfileScreen(
 
             // Quick Selection for Demo/Testing State Explorer
             if (showCountryPicker) {
-                ExploCard(modifier = Modifier.fillMaxWidth()) {
+                val bringIntoView = remember { BringIntoViewRequester() }
+                LaunchedEffect(Unit) { bringIntoView.bringIntoView() }
+                ExploCard(modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -362,8 +357,8 @@ fun ProfileScreen(
                                 showCountryPicker = false
                                 onOpenCountryExplorer(customCode, customName)
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp)
+                            enabled = customCode.isNotBlank() && customName.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Open Explorer")
                         }
@@ -380,7 +375,7 @@ fun ProfileScreen(
             onDismissRequest = { showMyReviewsDialog = false },
             title = { Text("My Posted Reviews (${myReviews.size})", fontWeight = FontWeight.Bold) },
             text = {
-                Box(modifier = Modifier.height(380.dp).fillMaxWidth()) {
+                Box(modifier = Modifier.heightIn(max = 380.dp).fillMaxWidth()) {
                     if (myReviews.isEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -416,7 +411,7 @@ fun ProfileScreen(
                                             }
                                             Row {
                                                 repeat(rev.rating) {
-                                                    Icon(imageVector = Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(14.dp))
+                                                    Icon(imageVector = Icons.Default.Star, contentDescription = null, tint = RatingGold, modifier = Modifier.size(14.dp))
                                                 }
                                             }
                                         }
@@ -434,18 +429,8 @@ fun ProfileScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            TextButton(
-                                                onClick = {
-                                                    val uid = currentUser?.uid
-                                                    if (uid != null) {
-                                                        scope.launch {
-                                                            repository.deleteReview(rev.reviewId)
-                                                            repository.getUserReviews(uid).onSuccess { myReviews = it }
-                                                        }
-                                                    }
-                                                }
-                                            ) {
-                                                Text("Delete", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                                            TextButton(onClick = { reviewPendingDelete = rev.reviewId }) {
+                                                Text("Delete", color = MaterialTheme.colorScheme.error)
                                             }
                                         }
                                     }
@@ -477,26 +462,35 @@ fun ProfileScreen(
         )
     }
 
-    if (showLogoutConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showLogoutConfirmation = false },
-            title = { Text(if (isGuest) "Exit Guest Mode" else "Logout") },
-            text = { Text(if (isGuest) "Are you sure you want to return to the welcome screen?" else "Are you sure you want to log out of your account?") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showLogoutConfirmation = false
-                        onLogout()
+    reviewPendingDelete?.let { reviewId ->
+        ExploConfirmDialog(
+            title = "Delete review?",
+            message = "Your review will be permanently removed.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                reviewPendingDelete = null
+                val uid = currentUser?.uid
+                if (uid != null) {
+                    scope.launch {
+                        repository.deleteReview(reviewId)
+                        repository.getUserReviews(uid).onSuccess { myReviews = it }
                     }
-                ) {
-                    Text(if (isGuest) "Exit" else "Logout", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showLogoutConfirmation = false }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { reviewPendingDelete = null }
+        )
+    }
+
+    if (showLogoutConfirmation) {
+        ExploConfirmDialog(
+            title = if (isGuest) "Exit Guest Mode" else "Logout",
+            message = if (isGuest) "Are you sure you want to return to the sign-in screen?" else "Are you sure you want to log out of your account?",
+            confirmLabel = if (isGuest) "Exit" else "Logout",
+            onConfirm = {
+                showLogoutConfirmation = false
+                onLogout()
+            },
+            onDismiss = { showLogoutConfirmation = false }
         )
     }
 }

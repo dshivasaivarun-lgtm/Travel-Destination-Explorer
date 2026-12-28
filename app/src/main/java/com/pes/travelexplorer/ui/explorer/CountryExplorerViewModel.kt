@@ -4,9 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pes.travelexplorer.data.local.StateTravelEntity
 import com.pes.travelexplorer.data.model.AdministrativeDivision
+import com.pes.travelexplorer.data.model.realRegions
 import com.pes.travelexplorer.data.repository.StateRepository
 import com.pes.travelexplorer.data.repository.StateTravelRepository
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 sealed interface CountryExplorerUiState {
@@ -28,26 +33,33 @@ class CountryExplorerViewModel(
     val uiState: StateFlow<CountryExplorerUiState> = _uiState.asStateFlow()
 
     private var currentCountryCode: String = ""
+    private var loadJob: Job? = null
 
     fun loadCountry(countryCode: String) {
         val upperCode = countryCode.uppercase()
+        val loaded = (_uiState.value as? CountryExplorerUiState.Success)?.countryCode
+        if (loaded == upperCode && loadJob?.isActive == true) return
         currentCountryCode = upperCode
-        viewModelScope.launch {
+        // Only one country is observed at a time, so a slow earlier load cannot overwrite this one.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.value = CountryExplorerUiState.Loading
             try {
-                val divisionsResult = stateRepository.getStatesForCountry(upperCode)
-                val divisions = divisionsResult.getOrNull() ?: emptyList<AdministrativeDivision>()
+                val divisions = stateRepository.getStatesForCountry(upperCode).getOrThrow().realRegions()
 
                 stateTravelRepository.getStatesForCountry(upperCode).collect { savedList ->
-                    val statusMap = savedList.associateBy { it.stateId }
                     _uiState.value = CountryExplorerUiState.Success(
                         countryCode = upperCode,
                         divisions = divisions,
-                        statuses = statusMap
+                        statuses = savedList.associateBy { it.stateId }
                     )
                 }
-            } catch (e: Exception) {
-                _uiState.value = CountryExplorerUiState.Error(e.localizedMessage ?: "Failed to load administrative divisions")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.value = CountryExplorerUiState.Error(
+                    "Could not load states and provinces. Check your connection and try again."
+                )
             }
         }
     }

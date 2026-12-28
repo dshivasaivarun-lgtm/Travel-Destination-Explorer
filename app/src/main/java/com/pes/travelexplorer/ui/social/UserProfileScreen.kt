@@ -1,5 +1,17 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.data.model.isLimitedProfile
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.components.ExploAvatar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -55,10 +67,10 @@ class UserProfileViewModel(
     fun loadData() {
         viewModelScope.launch {
             _loading.value = true
+            // Status first: it decides whether the profile is shown as private.
+            _friendshipStatus.value = repository.getFriendshipStatus(targetUid).status
             repository.getProfile(targetUid).onSuccess { _profile.value = it }
             repository.getUserPosts(targetUid).onSuccess { _posts.value = it }
-            val statusRes = repository.getFriendshipStatus(targetUid)
-            _friendshipStatus.value = statusRes.status
             _loading.value = false
         }
     }
@@ -109,40 +121,43 @@ fun UserProfileScreen(
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
 
+    var confirmRemove by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
+
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(profile?.displayName.orEmpty().ifBlank { "Traveler Profile" }, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
+        topBar = { ExploTopBar(title = profile?.displayName.orEmpty().ifBlank { "Traveler Profile" }, onBack = onBack) }
     ) { padding ->
         if (loading && profile == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
+            ExploSkeletonList(
+                modifier = Modifier.padding(padding).padding(Dimens.ScreenPadding),
+                rows = 3,
+                rowHeight = 120.dp,
+                description = "Loading profile"
+            )
         } else if (profile == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("Profile not found or inaccessible.", style = MaterialTheme.typography.bodyLarge)
-            }
+            ExploEmptyState(
+                icon = Icons.Default.Lock,
+                title = "Profile not found or inaccessible.",
+                message = "It may be private or no longer exist.",
+                modifier = Modifier.padding(padding)
+            )
         } else {
             val user = profile!!
+            // Private accounts give strangers only the search details, so there are no stats to show.
+            val limited = isLimitedProfile(
+                user.visibility,
+                isFriend = friendshipStatus == FriendshipStatus.FRIENDS,
+                isSelf = user.uid == com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            )
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .padding(16.dp),
+                    .padding(padding),
+                contentPadding = PaddingValues(Dimens.ScreenPadding),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item {
-                    message?.let {
-                        Text(text = it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                    }
+                message?.let {
+                    item { SocialMessage(it) }
                 }
 
                 item {
@@ -152,19 +167,19 @@ fun UserProfileScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(80.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                                }
-                            }
+                            ExploAvatar(emoji = user.safeAvatarEmoji(), size = 80.dp)
                             Text(user.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("@${user.username} • ${user.homeCity.ifBlank { "Global Explorer" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (limited) "@${user.username}" else "@${user.username} • ${user.homeCity.ifBlank { "Global Explorer" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (user.bio.isNotBlank()) {
                                 Text(user.bio, style = MaterialTheme.typography.bodyMedium)
+                            }
+
+                            if (limited) {
+                                Text(
+                                    "This account is private. Only public posts are shown.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
 
                             Spacer(Modifier.height(4.dp))
@@ -208,7 +223,7 @@ fun UserProfileScreen(
                                     }
                                     FriendshipStatus.FRIENDS -> {
                                         OutlinedButton(
-                                            onClick = { viewModel.removeFriend() },
+                                            onClick = { confirmRemove = true },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
@@ -224,11 +239,11 @@ fun UserProfileScreen(
 
                                 if (friendshipStatus != FriendshipStatus.BLOCKED) {
                                     OutlinedButton(
-                                        onClick = { viewModel.blockUser() },
+                                        onClick = { confirmBlock = true },
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(imageVector = Icons.Default.Block, contentDescription = "Block user", modifier = Modifier.size(Dimens.IconSm))
                                     }
                                 }
                             }
@@ -236,23 +251,25 @@ fun UserProfileScreen(
                     }
                 }
 
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ExploStatCard(
-                            title = "Countries",
-                            value = "${user.visitedCount}",
-                            icon = Icons.Default.Public,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ExploStatCard(
-                            title = "Friends",
-                            value = "${user.friendCount}",
-                            icon = Icons.Default.People,
-                            modifier = Modifier.weight(1f)
-                        )
+                if (!limited) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ExploStatCard(
+                                title = "Countries",
+                                value = "${user.visitedCount}",
+                                icon = Icons.Default.Public,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ExploStatCard(
+                                title = "Friends",
+                                value = "${user.friendCount}",
+                                icon = Icons.Default.People,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -271,5 +288,31 @@ fun UserProfileScreen(
                 }
             }
         }
+    }
+
+    val name = profile?.displayName.orEmpty().ifBlank { "this traveler" }
+    if (confirmRemove) {
+        ExploConfirmDialog(
+            title = "Remove Friend",
+            message = "Are you sure you want to remove $name from your friends list?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                confirmRemove = false
+                viewModel.removeFriend()
+            },
+            onDismiss = { confirmRemove = false }
+        )
+    }
+    if (confirmBlock) {
+        ExploConfirmDialog(
+            title = "Block User",
+            message = "Are you sure you want to block $name? They will no longer be able to view your profile, posts, or send requests.",
+            confirmLabel = "Block",
+            onConfirm = {
+                confirmBlock = false
+                viewModel.blockUser()
+            },
+            onDismiss = { confirmBlock = false }
+        )
     }
 }

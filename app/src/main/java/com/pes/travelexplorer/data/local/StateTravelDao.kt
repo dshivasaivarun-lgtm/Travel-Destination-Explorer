@@ -19,6 +19,9 @@ interface StateTravelDao {
     @Query("SELECT * FROM state_travel_status WHERE countryCode = :countryCode AND stateId = :stateId LIMIT 1")
     suspend fun getStateStatus(countryCode: String, stateId: String): StateTravelEntity?
 
+    @Query("SELECT * FROM state_travel_status")
+    fun getAllStatuses(): Flow<List<StateTravelEntity>>
+
     @Delete
     suspend fun deleteStateStatus(status: StateTravelEntity)
 

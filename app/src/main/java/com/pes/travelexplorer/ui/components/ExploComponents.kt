@@ -1,5 +1,9 @@
 package com.pes.travelexplorer.ui.components
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import com.pes.travelexplorer.ui.theme.Dimens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -64,18 +68,17 @@ fun ExploCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    shape: RoundedCornerShape = RoundedCornerShape(20.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(16.dp),
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    elevation: CardElevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    elevation: CardElevation = CardDefaults.cardElevation(defaultElevation = Dimens.CardElevation),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Card(
-        modifier = modifier.then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier),
-        shape = shape,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = elevation,
-        content = content
-    )
+    val colors = CardDefaults.cardColors(containerColor = containerColor, disabledContainerColor = containerColor)
+    if (onClick != null) {
+        Card(onClick = onClick, enabled = enabled, modifier = modifier, shape = shape, colors = colors, elevation = elevation, content = content)
+    } else {
+        Card(modifier = modifier, shape = shape, colors = colors, elevation = elevation, content = content)
+    }
 }
 
 @Composable
@@ -97,8 +100,9 @@ fun ExploFilterPill(
 
     Surface(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
         shape = CircleShape,
         color = backgroundColor
     ) {

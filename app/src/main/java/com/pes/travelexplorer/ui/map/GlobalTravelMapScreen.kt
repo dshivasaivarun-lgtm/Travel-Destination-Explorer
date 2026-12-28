@@ -1,8 +1,11 @@
 package com.pes.travelexplorer.ui.map
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clipToBounds
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,22 +46,10 @@ fun GlobalTravelMapScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Global Travel Map", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("Interactive map of your saved & visited destinations", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
+            ExploTopBar(
+                title = "Global Travel Map",
+                subtitle = "Your saved & visited destinations",
+                onBack = onBack
             )
         }
     ) { paddingValues ->
@@ -78,9 +69,10 @@ fun GlobalTravelMapScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(16.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Dimens.ScreenPadding, vertical = Dimens.SpaceSm),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm, Alignment.CenterHorizontally)
             ) {
                 ExploFilterPill(
                     selected = selectedLayer == MapLayerFilter.ALL,
@@ -104,6 +96,20 @@ fun GlobalTravelMapScreen(
                 )
             }
 
+            if (selectedItemName == null) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(Dimens.SpaceSm),
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                ) {
+                    Text(
+                        "© OpenStreetMap contributors",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = Dimens.SpaceSm, vertical = Dimens.SpaceXs)
+                    )
+                }
+            }
+
             selectedItemName?.let { name ->
                 Surface(
                     modifier = Modifier
@@ -112,14 +118,14 @@ fun GlobalTravelMapScreen(
                         .fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp
+                    shadowElevation = 4.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(text = name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(text = "Saved destination on map", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -171,7 +177,7 @@ fun GlobalOsmMapContainer(
                 mapViewRef = this
             }
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().clipToBounds(),
         update = { mv ->
             mv.overlays.clear()
 

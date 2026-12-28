@@ -24,5 +24,17 @@ data class AdministrativeDivision(
     val code: String?,
 
     @SerializedName("type")
-    val type: String?
+    val type: String?,
+
+    @SerializedName("iso_3166_2")
+    val isoCode: String? = null,
+
+    @SerializedName("population")
+    val population: Long? = null,
+
+    @SerializedName("settlements")
+    val settlements: Int? = null,
+
+    @SerializedName("unassigned")
+    val unassigned: Boolean? = null
 )

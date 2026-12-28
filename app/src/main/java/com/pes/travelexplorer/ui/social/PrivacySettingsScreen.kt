@@ -1,5 +1,13 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.data.model.normalizedProfileVisibility
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploAvatar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.material.icons.filled.People
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,12 +41,6 @@ class PrivacySettingsViewModel(
     private val _profileVisibility = MutableStateFlow("PUBLIC")
     val profileVisibility: StateFlow<String> = _profileVisibility.asStateFlow()
 
-    private val _postVisibility = MutableStateFlow("PUBLIC")
-    val postVisibility: StateFlow<String> = _postVisibility.asStateFlow()
-
-    private val _activityVisibility = MutableStateFlow("PUBLIC")
-    val activityVisibility: StateFlow<String> = _activityVisibility.asStateFlow()
-
     private val _blockedUsers = MutableStateFlow<List<UserProfile>>(emptyList())
     val blockedUsers: StateFlow<List<UserProfile>> = _blockedUsers.asStateFlow()
 
@@ -59,10 +61,7 @@ class PrivacySettingsViewModel(
             if (uid != null) {
                 repository.getProfile(uid).onSuccess { profile ->
                     if (profile != null) {
-                        _profileVisibility.value = profile.visibility.ifBlank { "PUBLIC" }
-                        val priv = profile.privacySettings
-                        _postVisibility.value = if (priv["postVisibility"] == false) "FRIENDS" else "PUBLIC"
-                        _activityVisibility.value = if (priv["activityVisibility"] == false) "FRIENDS" else "PUBLIC"
+                        _profileVisibility.value = normalizedProfileVisibility(profile.visibility)
                     }
                 }
                 repository.getBlockedUsers().onSuccess { _blockedUsers.value = it }
@@ -71,24 +70,12 @@ class PrivacySettingsViewModel(
         }
     }
 
-    fun updateSettings(profVis: String, postVis: String, actVis: String) {
+    fun updateSettings(profileVisibility: String) {
         viewModelScope.launch {
             _loading.value = true
-            val res = repository.updatePrivacySettings(
-                visibility = profVis,
-                postVisibility = postVis,
-                activityVisibility = actVis,
-                privacyMap = mapOf(
-                    "isPublicProfile" to (profVis == "PUBLIC"),
-                    "postVisibility" to (postVis == "PUBLIC"),
-                    "activityVisibility" to (actVis == "PUBLIC")
-                )
-            )
-            res.fold(
+            repository.updatePrivacySettings(profileVisibility).fold(
                 onSuccess = {
-                    _profileVisibility.value = profVis
-                    _postVisibility.value = postVis
-                    _activityVisibility.value = actVis
+                    _profileVisibility.value = profileVisibility
                     _message.value = "Privacy settings updated successfully."
                 },
                 onFailure = { _message.value = it.localizedMessage ?: "Failed to update settings." }
@@ -114,97 +101,58 @@ fun PrivacySettingsScreen(
     onBack: () -> Unit = {}
 ) {
     val profVis by viewModel.profileVisibility.collectAsState()
-    val postVis by viewModel.postVisibility.collectAsState()
-    val actVis by viewModel.activityVisibility.collectAsState()
     val blockedUsers by viewModel.blockedUsers.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
 
     var profileVisibility by remember(profVis) { mutableStateOf(profVis) }
-    var postVisibility by remember(postVis) { mutableStateOf(postVis) }
-    var activityVisibility by remember(actVis) { mutableStateOf(actVis) }
+
+    val dirty = profileVisibility != profVis
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Privacy & Security", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
+        topBar = { ExploTopBar(title = "Privacy & Security", onBack = onBack) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
-            item {
-                message?.let {
-                    Text(text = it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                }
+            message?.let {
+                item { SocialMessage(it) }
             }
 
             item {
-                ExploSectionHeader(title = "Profile Visibility", subtitle = "Who can view your traveler profile")
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("PUBLIC" to "Public", "FRIENDS" to "Friends Only", "PRIVATE" to "Private").forEach { (key, label) ->
-                        FilterChip(
-                            selected = profileVisibility == key,
-                            onClick = { profileVisibility = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
+                VisibilityCard(
+                    title = "Profile Visibility",
+                    subtitle = "Who can view your traveler profile",
+                    options = listOf("PUBLIC" to "Public", "PRIVATE" to "Private"),
+                    selected = profileVisibility,
+                    onSelect = { profileVisibility = it },
+                    explanation = profileVisibilityExplanation(profileVisibility)
+                )
             }
 
             item {
-                ExploSectionHeader(title = "Default Post Visibility", subtitle = "Who can view your travel posts by default")
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("PUBLIC" to "Public", "FRIENDS" to "Friends Only").forEach { (key, label) ->
-                        FilterChip(
-                            selected = postVisibility == key,
-                            onClick = { postVisibility = key },
-                            label = { Text(label) }
-                        )
-                    }
+                if (dirty) {
+                    Text(
+                        "You have unsaved changes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
                 }
-            }
-
-            item {
-                ExploSectionHeader(title = "Travel Activity Visibility", subtitle = "Share your visited countries & trips with community")
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("PUBLIC" to "Public", "FRIENDS" to "Friends Only").forEach { (key, label) ->
-                        FilterChip(
-                            selected = activityVisibility == key,
-                            onClick = { activityVisibility = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-            }
-
-            item {
                 Button(
-                    onClick = { viewModel.updateSettings(profileVisibility, postVisibility, activityVisibility) },
+                    onClick = { viewModel.updateSettings(profileVisibility) },
                     enabled = !loading,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save Privacy Settings", fontWeight = FontWeight.Bold)
+                    Text(if (loading) "Please wait…" else "Save Privacy Settings")
                 }
             }
 
             item {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Dimens.SpaceSm))
                 ExploSectionHeader(title = "Blocked Users", subtitle = "Users you have restricted from interaction")
             }
 
@@ -217,24 +165,69 @@ fun PrivacySettingsScreen(
                     ExploCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
-                                .padding(14.dp)
+                                .padding(Dimens.SpaceMd)
                                 .fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            ExploAvatar(emoji = blocked.safeAvatarEmoji(), size = 40.dp)
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(blocked.displayName.ifBlank { "Traveler" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text(blocked.displayName.ifBlank { "Traveler" }, style = MaterialTheme.typography.titleMedium)
                                 Text("@${blocked.username.ifBlank { "user" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            OutlinedButton(
-                                onClick = { viewModel.unblockUser(blocked.uid) },
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
+                            OutlinedButton(onClick = { viewModel.unblockUser(blocked.uid) }) {
                                 Text("Unblock")
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+internal fun profileVisibilityExplanation(visibility: String): String = when (visibility) {
+    "PUBLIC" -> "Signed-in travelers can view your profile and find you by name. Each post has its own audience."
+    else -> "Only accepted friends see your full profile. Others can find limited details by your exact username. " +
+        "Each post has its own audience."
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VisibilityCard(
+    title: String,
+    subtitle: String,
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    explanation: String? = null
+) {
+    ExploCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(Dimens.CardPadding), verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+                options.forEach { (key, label) ->
+                    FilterChip(
+                        selected = selected == key,
+                        onClick = { onSelect(key) },
+                        label = { Text(label) },
+                        leadingIcon = {
+                            Icon(
+                                when (key) {
+                                    "PUBLIC" -> Icons.Default.Public
+                                    "FRIENDS" -> Icons.Default.People
+                                    else -> Icons.Default.Lock
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(Dimens.IconSm)
+                            )
+                        }
+                    )
+                }
+            }
+            if (explanation != null) {
+                Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

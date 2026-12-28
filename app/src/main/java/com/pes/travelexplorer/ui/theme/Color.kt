@@ -26,3 +26,9 @@ val DarkThemeSecondarySurface = Color(0xFF353535)
 val DarkThemePrimaryText = Color(0xFFF5F5F4)
 val DarkThemeSecondaryText = Color(0xFFA0A0A0)
 val DarkThemeBorder = Color(0xFF424242)
+
+// Accents shared by ratings and travel status
+val RatingGold = Color(0xFFF2A900)
+val VisitedGreen = SuccessGreen
+val PlannedOrange = DarkOrange
+val WantedBlue = Color(0xFF3F6E8C)

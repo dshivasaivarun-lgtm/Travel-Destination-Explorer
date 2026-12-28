@@ -13,9 +13,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TripEntity::class,
         JournalEntity::class,
         TripItineraryEntity::class,
-        StateTravelEntity::class
+        StateTravelEntity::class,
+        RegionReviewEntity::class,
+        RegionPlaceEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun journalDao(): JournalDao
     abstract fun tripItineraryDao(): TripItineraryDao
     abstract fun stateTravelDao(): StateTravelDao
+    abstract fun regionDao(): RegionDao
 
     companion object {
 
@@ -84,7 +87,52 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /** Adds the region review and visited place tables; existing tables are untouched. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `region_reviews` (
+                        `ownerUid` TEXT NOT NULL,
+                        `countryCode` TEXT NOT NULL,
+                        `regionId` TEXT NOT NULL,
+                        `countryName` TEXT NOT NULL,
+                        `regionName` TEXT NOT NULL,
+                        `rating` INTEGER NOT NULL,
+                        `reviewText` TEXT NOT NULL,
+                        `travelTips` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`ownerUid`, `countryCode`, `regionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `region_places` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `ownerUid` TEXT NOT NULL,
+                        `countryCode` TEXT NOT NULL,
+                        `regionId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `nameKey` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `visitDate` TEXT NOT NULL,
+                        `rating` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_region_places_ownerUid_countryCode_regionId_nameKey_category` " +
+                        "ON `region_places` (`ownerUid`, `countryCode`, `regionId`, `nameKey`, `category`)"
+                )
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         @Volatile
         private var INSTANCE: AppDatabase? = null

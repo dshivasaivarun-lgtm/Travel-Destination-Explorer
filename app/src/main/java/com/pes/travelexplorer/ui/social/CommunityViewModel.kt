@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.social
 
+import com.pes.travelexplorer.data.model.PostAudience
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pes.travelexplorer.data.model.SocialPost
@@ -22,8 +23,20 @@ class CommunityViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    /** Audience the composer starts on; null until read. */
+    private val _preselectedAudience = MutableStateFlow<String?>(null)
+    val preselectedAudience: StateFlow<String?> = _preselectedAudience.asStateFlow()
+
     init {
         loadPosts()
+    }
+
+    fun loadPreselectedAudience() {
+        viewModelScope.launch {
+            // If it cannot be read, start on the narrower shared audience.
+            _preselectedAudience.value =
+                repository.getPreselectedPostAudience().getOrDefault(PostAudience.FRIENDS)
+        }
     }
 
     fun loadPosts() {
@@ -43,14 +56,15 @@ class CommunityViewModel(
         }
     }
 
-    fun createPost(content: String, destinationName: String, country: String) {
+    fun createPost(content: String, destinationName: String, country: String, visibility: String) {
         if (content.isBlank() || destinationName.isBlank()) return
         viewModelScope.launch {
             _loading.value = true
             val post = SocialPost(
                 content = content.trim(),
                 destinationName = destinationName.trim(),
-                country = country.trim()
+                country = country.trim(),
+                visibility = visibility
             )
             val res = repository.createPost(post)
             res.fold(

@@ -1,5 +1,27 @@
 package com.pes.travelexplorer.ui.social
 
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import com.pes.travelexplorer.data.model.PostAudience
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.components.ExploSkeletonList
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploAvatar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,14 +56,17 @@ fun CommunityScreen(
 ) {
     val posts by viewModel.posts.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    val error by viewModel.error.collectAsState()
 
-    var selectedFilter by remember { mutableIntStateOf(0) }
+    var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
     val filters = listOf("All Public", "Friends' Posts", "My Posts")
 
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var content by remember { mutableStateOf("") }
-    var destination by remember { mutableStateOf("") }
-    var country by remember { mutableStateOf("") }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    // Null until the user picks; the composer then shows the preselected audience.
+    var chosenAudience by rememberSaveable { mutableStateOf<String?>(null) }
+    var content by rememberSaveable { mutableStateOf("") }
+    var destination by rememberSaveable { mutableStateOf("") }
+    var country by rememberSaveable { mutableStateOf("") }
 
     val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
 
@@ -55,22 +80,17 @@ fun CommunityScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Travel Community", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("Stories & social connection", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
+            ExploTopBar(
+                title = "Travel Community",
+                subtitle = "Stories & social connection",
                 actions = {
                     IconButton(onClick = onOpenNotifications) {
-                        Icon(imageVector = Icons.Default.Notifications, contentDescription = "Notifications", tint = MaterialTheme.colorScheme.primary)
+                        Icon(imageVector = Icons.Default.Notifications, contentDescription = "Notifications")
                     }
                     IconButton(onClick = onOpenProfile) {
                         Icon(imageVector = Icons.Default.AccountCircle, contentDescription = "Profile", tint = MaterialTheme.colorScheme.primary)
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                }
             )
         },
         floatingActionButton = {
@@ -83,62 +103,70 @@ fun CommunityScreen(
             }
         }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = Dimens.SpaceSm, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
-            // Structured Quick Actions Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ActionChip(label = "Find People", icon = Icons.Default.PersonAdd, onClick = onOpenFindFriends)
-                ActionChip(label = "My Friends", icon = Icons.Default.People, onClick = onOpenFriends)
-                ActionChip(label = "Requests", icon = Icons.Default.PersonSearch, onClick = onOpenFriendRequests)
-                ActionChip(label = "Activity", icon = Icons.Default.MenuBook, onClick = onOpenFriendsActivity)
-                ActionChip(label = "Privacy", icon = Icons.Default.Security, onClick = onOpenPrivacySettings)
-                ActionChip(label = "Edit Profile", icon = Icons.Default.Edit, onClick = onOpenEditProfile)
-            }
-
-            // Feed Filter Tabs
-            PrimaryScrollableTabRow(
-                selectedTabIndex = selectedFilter,
-                edgePadding = 0.dp,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary
-            ) {
-                filters.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedFilter == index,
-                        onClick = { selectedFilter = index },
-                        text = { Text(title, fontWeight = FontWeight.SemiBold) }
-                    )
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+                    item { ActionChip(label = "Find People", icon = Icons.Default.PersonAdd, onClick = onOpenFindFriends) }
+                    item { ActionChip(label = "My Friends", icon = Icons.Default.People, onClick = onOpenFriends) }
+                    item { ActionChip(label = "Requests", icon = Icons.Default.PersonSearch, onClick = onOpenFriendRequests) }
+                    item { ActionChip(label = "Activity", icon = Icons.Default.MenuBook, onClick = onOpenFriendsActivity) }
+                    item { ActionChip(label = "Privacy", icon = Icons.Default.Security, onClick = onOpenPrivacySettings) }
+                    item { ActionChip(label = "Edit Profile", icon = Icons.Default.Edit, onClick = onOpenEditProfile) }
                 }
             }
 
-            ExploSectionHeader(
-                title = filters[selectedFilter],
-                subtitle = "${filteredPosts.size} stories available"
-            )
-
-            if (filteredPosts.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(imageVector = Icons.Default.Public, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                        Spacer(Modifier.height(8.dp))
-                        Text("No travel posts found in this view.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item {
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = selectedFilter,
+                    edgePadding = 0.dp,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    filters.forEachIndexed { index, title ->
+                        Tab(
+                            selected = selectedFilter == index,
+                            onClick = { selectedFilter = index },
+                            text = { Text(title, fontWeight = FontWeight.SemiBold) }
+                        )
                     }
                 }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth().weight(1f)
-                ) {
+            }
+
+            error?.let { message ->
+                item { SocialMessage(message, isError = true) }
+            }
+
+            when {
+                loading && posts.isEmpty() -> item {
+                    ExploSkeletonList(rows = 3, rowHeight = 128.dp, description = "Loading posts")
+                }
+                filteredPosts.isEmpty() -> item {
+                    ExploEmptyState(
+                        icon = Icons.Default.Public,
+                        title = "No travel posts found in this view.",
+                        message = when (selectedFilter) {
+                            1 -> "Friends-only posts from your friends appear here."
+                            2 -> "Share a story or tip from your travels."
+                            else -> "Be the first to share a travel story."
+                        },
+                        actionLabel = if (selectedFilter == 1) "Find People" else "Create post",
+                        onAction = if (selectedFilter == 1) onOpenFindFriends else ({ showCreateDialog = true })
+                    )
+                }
+                else -> {
+                    item {
+                        Text(
+                            "${filteredPosts.size} " + if (filteredPosts.size == 1) "story" else "stories",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     items(filteredPosts, key = { it.postId }) { post ->
                         PostCard(post = post, onClick = { onOpenPostDetail(post.postId) })
                     }
@@ -148,48 +176,64 @@ fun CommunityScreen(
     }
 
     if (showCreateDialog) {
+        val preselected by viewModel.preselectedAudience.collectAsState()
+        LaunchedEffect(Unit) { viewModel.loadPreselectedAudience() }
+        val audience = chosenAudience ?: preselected
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("Share Travel Experience", fontWeight = FontWeight.Bold) },
+            title = { Text("Share Travel Experience") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
+                ) {
                     OutlinedTextField(
                         value = destination,
                         onValueChange = { destination = it },
                         label = { Text("Destination Name (e.g. Paris)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = MaterialTheme.shapes.medium
                     )
                     OutlinedTextField(
                         value = country,
                         onValueChange = { country = it },
                         label = { Text("Country (e.g. France)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = MaterialTheme.shapes.medium
                     )
                     OutlinedTextField(
                         value = content,
                         onValueChange = { content = it },
                         label = { Text("Write your story or travel tip...") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = MaterialTheme.shapes.medium
+                    )
+                    Text("Who can see this post", style = MaterialTheme.typography.titleSmall)
+                    AudienceChips(selected = audience, onSelect = { chosenAudience = it })
+                    Text(
+                        "Destination and story are required.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = !loading && content.isNotBlank() && destination.isNotBlank(),
+                    enabled = !loading && content.isNotBlank() && destination.isNotBlank() && audience != null,
                     onClick = {
-                        viewModel.createPost(content, destination, country)
+                        viewModel.createPost(content, destination, country, audience ?: return@Button)
+                        chosenAudience = null
                         showCreateDialog = false
                         content = ""
                         destination = ""
                         country = ""
-                    },
-                    shape = RoundedCornerShape(10.dp)
+                    }
                 ) {
                     Text("Publish Post")
                 }
@@ -207,17 +251,76 @@ fun CommunityScreen(
 fun ActionChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        tonalElevation = 2.dp
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .heightIn(min = Dimens.TouchTarget)
+                .padding(horizontal = Dimens.SpaceMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(text = label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.primary)
+            Text(text = label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+/** Status or error line shared by the social screens. */
+@Composable
+internal fun SocialMessage(text: String, isError: Boolean = false) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(Dimens.SpaceMd),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+        )
+    }
+}
+
+/** Picks the audience of one post. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AudienceChips(selected: String?, onSelect: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
+        PostAudience.all.forEach { audience ->
+            FilterChip(
+                selected = selected == audience,
+                onClick = { onSelect(audience) },
+                label = { Text(audienceLabel(audience)) }
+            )
+        }
+    }
+}
+
+internal fun audienceLabel(audience: String): String = when (audience) {
+    PostAudience.FRIENDS -> "Friends only"
+    PostAudience.PRIVATE -> "Only me"
+    else -> "Public"
+}
+
+/** Shows who can see a piece of content. */
+@Composable
+internal fun VisibilityBadge(visibility: String) {
+    val (icon, label) = when (visibility) {
+        "FRIENDS" -> Icons.Default.People to "Friends only"
+        "PRIVATE" -> Icons.Default.Lock to "Only me"
+        else -> Icons.Default.Public to "Public"
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.extraSmall) {
+        Row(
+            modifier = Modifier.padding(horizontal = Dimens.SpaceSm, vertical = Dimens.SpaceXs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -229,31 +332,41 @@ fun PostCard(post: SocialPost, onClick: () -> Unit = {}) {
         onClick = onClick
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(Dimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(text = post.authorName.ifBlank { "Traveler" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text(text = "@${post.authorUsername.ifBlank { "traveler" }} • ${android.text.format.DateFormat.format("MMM dd", post.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ExploAvatar(emoji = post.authorAvatarEmoji, size = 40.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = post.authorName.ifBlank { "Traveler" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "@${post.authorUsername.ifBlank { "traveler" }} • ${android.text.format.DateFormat.format("MMM dd", post.createdAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+                VisibilityBadge(post.visibility)
+            }
 
-                if (post.destinationName.isNotBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = "${post.destinationName}, ${post.country}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+            if (post.destinationName.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)
+                ) {
+                    Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = listOf(post.destinationName, post.country).filter { it.isNotBlank() }.joinToString(", "),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -261,32 +374,20 @@ fun PostCard(post: SocialPost, onClick: () -> Unit = {}) {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(imageVector = Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(text = "${post.likeCount}", style = MaterialTheme.typography.bodySmall)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(imageVector = Icons.Default.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(text = "${post.commentCount}", style = MaterialTheme.typography.bodySmall)
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Text(
-                        text = post.visibility,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                PostCount(Icons.Default.FavoriteBorder, post.likeCount, "likes")
+                PostCount(Icons.Default.ChatBubbleOutline, post.commentCount, "comments")
             }
         }
+    }
+}
+
+@Composable
+private fun PostCount(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
+        Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text = "$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
