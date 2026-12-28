@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pes.travelexplorer.data.model.FriendshipStatus
 import com.pes.travelexplorer.data.model.UserProfile
 import com.pes.travelexplorer.data.repository.SocialRepository
 import com.pes.travelexplorer.ui.components.ExploAvatar
@@ -28,6 +29,7 @@ fun FindFriendsScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val results by viewModel.searchResults.collectAsState()
+    val statuses by viewModel.statuses.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val msg by viewModel.message.collectAsState()
 
@@ -43,7 +45,6 @@ fun FindFriendsScreen(
         }
     }
 
-    val requestedSet = remember { mutableStateSetOf<String>() }
 
     Scaffold(
         topBar = {
@@ -123,7 +124,8 @@ fun FindFriendsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(results, key = { it.uid }) { user ->
-                        val isRequested = user.uid in requestedSet
+                        val relation = statuses[user.uid]?.status ?: FriendshipStatus.NOT_FRIENDS
+                        val pendingIncoming = statuses[user.uid]?.pendingRequest
                         ExploCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
@@ -140,21 +142,27 @@ fun FindFriendsScreen(
                                     ExploAvatar(emoji = user.safeAvatarEmoji(), size = 40.dp)
                                     Column {
                                         Text(text = user.displayName.ifBlank { "Traveler" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                        Text(text = "@${user.username.ifBlank { "user" }} • ${user.visitedCount} countries visited", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(text = "@${user.username.ifBlank { "user" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
 
-                                Button(
-                                    onClick = {
-                                        requestedSet.add(user.uid)
-                                        viewModel.sendRequest(user)
-                                    },
-                                    enabled = !isRequested,
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isRequested) "Requested" else "Add Friend")
+                                when (relation) {
+                                    FriendshipStatus.FRIENDS -> OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) { Text("Friends") }
+                                    FriendshipStatus.REQUEST_SENT -> OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) { Text("Requested") }
+                                    FriendshipStatus.REQUEST_RECEIVED -> Button(
+                                        onClick = { viewModel.acceptRequest(user.uid) },
+                                        enabled = pendingIncoming != null,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) { Text("Accept Request") }
+                                    FriendshipStatus.BLOCKED -> OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) { Text("Unavailable") }
+                                    else -> Button(
+                                        onClick = { viewModel.sendRequest(user) },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add Friend")
+                                    }
                                 }
                             }
                         }

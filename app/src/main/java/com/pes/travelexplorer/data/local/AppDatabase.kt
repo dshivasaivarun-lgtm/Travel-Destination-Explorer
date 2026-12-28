@@ -84,6 +84,8 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -94,8 +96,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "travel_explorer_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(*MIGRATIONS)
                     .build().also { database ->
                         INSTANCE = database
                     }

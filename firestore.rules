@@ -42,18 +42,120 @@ service cloud.firestore {
         );
     }
 
-    function canReadUserContent(authorUid) {
-      return isNotBlocked(authorUid) &&
-        (
-          isDocOwner(authorUid) ||
-          !exists(/databases/$(database)/documents/users/$(authorUid)) ||
-          get(/databases/$(database)/documents/users/$(authorUid)).data.visibility == 'PUBLIC' ||
-          (
-            get(/databases/$(database)/documents/users/$(authorUid)).data.visibility == null &&
-            get(/databases/$(database)/documents/users/$(authorUid)).data.privacySettings.isPublicProfile != false
-          ) ||
-          isFriend(authorUid)
-        );
+    // The signed-in writer's account is PUBLIC (profile visibility is read at request time).
+    function callerAccountIsPublic() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.visibility == 'PUBLIC';
+    }
+
+    // Reviews: a review's authorVisibility mirrors the author's account visibility.
+    // Writes may set PUBLIC only while the account is PUBLIC (see reviewVisibilityAllowed),
+    // so the stored field cannot be used to publish a private account's reviews.
+    // The stored field (not a join to the author's profile) is what lets destination
+    // and feed LIST queries pass the rules: Firestore cannot check another document
+    // per result inside a list query. Legacy reviews without the field are private.
+    // Read checks deliberately do NOT include isNotBlocked (see note on blocking below).
+    // The authorVisibility check comes first so that list queries constrained by it
+    // are accepted without evaluating the author-specific clauses.
+    // Blocking removes friendships, and blocked users cannot write (likes,
+    // comments, requests, notifications all check isNotBlocked). The app hides
+    // blocked authors' content on the client as a display filter only.
+    function canReadReview(data) {
+      return isAuthenticated() && (
+        ('authorVisibility' in data && data.authorVisibility == 'PUBLIC') ||
+        isDocOwner(data.authorUid) ||
+        isFriend(data.authorUid)
+      );
+    }
+
+    function reviewVisibilityAllowed(data) {
+      return data.authorVisibility == 'PRIVATE' || callerAccountIsPublic();
+    }
+
+    // -----------------------------------------------------
+    // Recommendations (stored inside the review document).
+    // Rules cannot loop over lists, so each list is checked by index up to
+    // the maximum of 5 entries; the size guard on each index keeps every
+    // access in bounds. Limits mirror RecommendationLimits in the app.
+    // -----------------------------------------------------
+
+    function validStay(s) {
+      return s is map &&
+        s.keys().hasOnly(['name', 'type', 'priceRange', 'rating', 'description']) &&
+        s.keys().hasAll(['name', 'type', 'priceRange', 'rating', 'description']) &&
+        s.name is string && s.name.size() >= 1 && s.name.size() <= 80 &&
+        s.type in ['Hotel', 'Hostel', 'Resort', 'Homestay', 'Other'] &&
+        s.priceRange is string && s.priceRange.size() <= 40 &&
+        s.rating is int && s.rating >= 0 && s.rating <= 5 &&
+        s.description is string && s.description.size() <= 400;
+    }
+
+    function validRestaurant(r) {
+      return r is map &&
+        r.keys().hasOnly(['name', 'cuisine', 'priceRange', 'rating', 'recommendedDish', 'description']) &&
+        r.keys().hasAll(['name', 'cuisine', 'priceRange', 'rating', 'recommendedDish', 'description']) &&
+        r.name is string && r.name.size() >= 1 && r.name.size() <= 80 &&
+        r.cuisine is string && r.cuisine.size() <= 60 &&
+        r.priceRange is string && r.priceRange.size() <= 40 &&
+        r.rating is int && r.rating >= 0 && r.rating <= 5 &&
+        r.recommendedDish is string && r.recommendedDish.size() <= 80 &&
+        r.description is string && r.description.size() <= 400;
+    }
+
+    function validTip(t) {
+      return t is map &&
+        t.keys().hasOnly(['tip', 'bestTime', 'transport', 'expenses']) &&
+        t.keys().hasAll(['tip', 'bestTime', 'transport', 'expenses']) &&
+        t.tip is string && t.tip.size() >= 1 && t.tip.size() <= 400 &&
+        t.bestTime is string && t.bestTime.size() <= 80 &&
+        t.transport is string && t.transport.size() <= 300 &&
+        t.expenses is string && t.expenses.size() <= 200;
+    }
+
+    function validStays(entries) {
+      return entries is list && entries.size() <= 5 &&
+        (entries.size() < 1 || validStay(entries[0])) &&
+        (entries.size() < 2 || validStay(entries[1])) &&
+        (entries.size() < 3 || validStay(entries[2])) &&
+        (entries.size() < 4 || validStay(entries[3])) &&
+        (entries.size() < 5 || validStay(entries[4]));
+    }
+
+    function validRestaurants(entries) {
+      return entries is list && entries.size() <= 5 &&
+        (entries.size() < 1 || validRestaurant(entries[0])) &&
+        (entries.size() < 2 || validRestaurant(entries[1])) &&
+        (entries.size() < 3 || validRestaurant(entries[2])) &&
+        (entries.size() < 4 || validRestaurant(entries[3])) &&
+        (entries.size() < 5 || validRestaurant(entries[4]));
+    }
+
+    function validTips(entries) {
+      return entries is list && entries.size() <= 5 &&
+        (entries.size() < 1 || validTip(entries[0])) &&
+        (entries.size() < 2 || validTip(entries[1])) &&
+        (entries.size() < 3 || validTip(entries[2])) &&
+        (entries.size() < 4 || validTip(entries[3])) &&
+        (entries.size() < 5 || validTip(entries[4]));
+    }
+
+    function validRecommendations(data) {
+      return !('recommendations' in data) || (
+        data.recommendations is map &&
+        data.recommendations.keys().hasOnly(['stays', 'restaurants', 'tips']) &&
+        (!('stays' in data.recommendations) || validStays(data.recommendations.stays)) &&
+        (!('restaurants' in data.recommendations) || validRestaurants(data.recommendations.restaurants)) &&
+        (!('tips' in data.recommendations) || validTips(data.recommendations.tips))
+      );
+    }
+
+    function canReadPost(data) {
+      return isAuthenticated() && (
+        data.visibility == 'PUBLIC' ||
+        isDocOwner(data.authorUid) ||
+        (data.visibility == 'FRIENDS' && isFriend(data.authorUid))
+      );
     }
 
 
@@ -72,7 +174,11 @@ service cloud.firestore {
           /databases/$(database)/documents/usernames/$(username)
         );
 
-      allow update, delete: if false;
+          allow update: if false;
+
+      // Owners may release their old username when changing it.
+      allow delete: if isAuthenticated() &&
+        resource.data.uid == request.auth.uid;
     }
 
 
@@ -82,8 +188,17 @@ service cloud.firestore {
 
     match /users/{userId} {
 
-      // User profile
-      allow read: if isNotBlocked(userId);
+      // Full profile: owner, accepted friends, or a PUBLIC account.
+      // Private accounts are described to strangers by searchIndex (limited fields) only.
+      allow read: if isOwner(userId) ||
+        (
+          isAuthenticated() &&
+          isNotBlocked(userId) &&
+          (
+            isFriend(userId) ||
+            resource.data.visibility == 'PUBLIC'
+          )
+        );
 
       allow create: if isOwner(userId) &&
         request.resource.data.keys().hasAll([
@@ -94,13 +209,17 @@ service cloud.firestore {
         ]) &&
         request.resource.data.uid == userId;
 
+      // Username changes are allowed only onto a name this user has already
+      // reserved in /usernames (changeUsername reserves first, then updates).
       allow update: if isOwner(userId) &&
         request.resource.data.uid == resource.data.uid &&
         (
           !('usernameLowercase' in resource.data) ||
           resource.data.usernameLowercase == '' ||
           request.resource.data.usernameLowercase ==
-            resource.data.usernameLowercase
+            resource.data.usernameLowercase ||
+          get(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLowercase)).data.uid ==
+            request.auth.uid
         );
 
       allow delete: if isOwner(userId);
@@ -165,7 +284,10 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isOwner(userId);
+        // Either side may remove the friendship (unfriend or block batch
+        // deletes both documents).
+        allow delete: if isOwner(userId) ||
+          (isAuthenticated() && request.auth.uid == friendUid);
       }
 
 
@@ -267,10 +389,14 @@ service cloud.firestore {
 
       // ---------------------------------------------
       // Blocked users
+      // The owner manages the list. A blocked user may check whether they are
+      // blocked by that specific account (needed to show the correct state).
       // ---------------------------------------------
 
       match /blockedUsers/{blockedUid} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) ||
+          (isAuthenticated() && blockedUid == request.auth.uid);
+        allow write: if isOwner(userId);
       }
 
     } // END USERS
@@ -282,15 +408,7 @@ service cloud.firestore {
 
     match /posts/{postId} {
 
-      allow read: if isNotBlocked(resource.data.authorUid) &&
-        (
-          resource.data.visibility == 'PUBLIC' ||
-          isDocOwner(resource.data.authorUid) ||
-          (
-            resource.data.visibility == 'FRIENDS' &&
-            isFriend(resource.data.authorUid)
-          )
-        );
+      allow read: if canReadPost(resource.data);
 
       allow create: if isAuthenticated() &&
         isEmailVerified() &&
@@ -307,26 +425,37 @@ service cloud.firestore {
           'visibility'
         ]);
 
-      allow update: if isDocOwner(resource.data.authorUid) &&
-        request.resource.data.authorUid == resource.data.authorUid &&
-        request.resource.data.createdAt == resource.data.createdAt;
+      // Owners edit their post. Other readers may only change the like and
+      // comment counters, which their own like/comment writes maintain.
+      allow update: if (
+          isDocOwner(resource.data.authorUid) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.createdAt == resource.data.createdAt
+        ) ||
+        (
+          canReadPost(resource.data) &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['likeCount', 'commentCount'])
+        );
 
       allow delete: if isDocOwner(resource.data.authorUid);
 
 
       match /likes/{likeUid} {
 
-        allow read: if isAuthenticated();
+        allow read: if canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data);
 
         allow create, delete: if isAuthenticated() &&
           isEmailVerified() &&
-          likeUid == request.auth.uid;
+          likeUid == request.auth.uid &&
+          canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data);
       }
 
 
       match /comments/{commentId} {
 
-        allow read: if isAuthenticated();
+        allow read: if canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data);
 
         allow create: if isAuthenticated() &&
           isEmailVerified() &&
@@ -335,7 +464,8 @@ service cloud.firestore {
             'commentId',
             'authorUid',
             'text'
-          ]);
+          ]) &&
+          canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data);
 
         allow update, delete: if
           isDocOwner(resource.data.authorUid);
@@ -349,13 +479,16 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
 
-      allow read: if canReadUserContent(
-        resource.data.authorUid
-      );
+      allow read: if canReadReview(resource.data);
 
       allow create: if isAuthenticated() &&
         isEmailVerified() &&
         request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.authorVisibility in [
+          'PUBLIC',
+          'PRIVATE',
+          'FRIENDS'
+        ] &&
         request.resource.data.rating is int &&
         request.resource.data.rating >= 1 &&
         request.resource.data.rating <= 5 &&
@@ -363,31 +496,48 @@ service cloud.firestore {
           'reviewId',
           'authorUid',
           'rating',
-          'reviewText'
-        ]);
+          'reviewText',
+          'authorVisibility'
+        ]) &&
+        reviewVisibilityAllowed(request.resource.data) &&
+        validRecommendations(request.resource.data);
 
-      allow update: if isDocOwner(resource.data.authorUid) &&
-        request.resource.data.authorUid == resource.data.authorUid &&
-        request.resource.data.rating is int &&
-        request.resource.data.rating >= 1 &&
-        request.resource.data.rating <= 5 &&
-        request.resource.data.createdAt == resource.data.createdAt;
+      // Owners edit their review (including the visibility sync). Other readers
+      // may only change likeCount, which their like/unlike writes maintain.
+      allow update: if (
+          isDocOwner(resource.data.authorUid) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.authorVisibility in [
+            'PUBLIC',
+            'PRIVATE',
+            'FRIENDS'
+          ] &&
+          request.resource.data.rating is int &&
+          request.resource.data.rating >= 1 &&
+          request.resource.data.rating <= 5 &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          reviewVisibilityAllowed(request.resource.data) &&
+          validRecommendations(request.resource.data)
+        ) ||
+        (
+          canReadReview(resource.data) &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['likeCount']) &&
+          request.resource.data.likeCount is int
+        );
 
       allow delete: if isDocOwner(resource.data.authorUid);
 
 
       match /likes/{likeUid} {
 
-        allow read: if isAuthenticated();
+        allow read: if canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data);
 
         allow create, delete: if isAuthenticated() &&
           isEmailVerified() &&
           likeUid == request.auth.uid &&
-          canReadUserContent(
-            get(
-              /databases/$(database)/documents/reviews/$(reviewId)
-            ).data.authorUid
-          );
+          canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data);
       }
     }
 
@@ -414,11 +564,30 @@ service cloud.firestore {
 
     // =====================================================
     // 6. PUBLIC SEARCH INDEX
+    // Holds only display-level fields. Private profile data
+    // (bio, home city, interests, privacy, counters) is never written here.
     // =====================================================
 
     match /searchIndex/{uid} {
+
       allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && request.auth.uid == uid;
+
+      allow create, update: if isAuthenticated() &&
+        request.auth.uid == uid &&
+        !request.resource.data.keys().hasAny([
+          'bio',
+          'homeCity',
+          'travelInterests',
+          'travelStyle',
+          'privacySettings',
+          'visitedCount',
+          'statesCount',
+          'friendCount',
+          'postCount',
+          'reviewCount',
+          'profileImageUrl'
+        ]);
+
       allow delete: if isAuthenticated() && request.auth.uid == uid;
     }
 

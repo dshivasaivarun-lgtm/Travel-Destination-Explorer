@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import com.pes.travelexplorer.ui.navigation.AppNavGraph
 import com.pes.travelexplorer.ui.theme.TravelExplorerTheme
 
@@ -18,6 +19,10 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {}
         setContent {
             TravelExplorerTheme {
+                // Repairs review visibility left inconsistent by an interrupted privacy change.
+                LaunchedEffect(Unit) {
+                    com.pes.travelexplorer.data.repository.SocialRepository().repairOwnReviewVisibility()
+                }
                 AppNavGraph()
             }
         }

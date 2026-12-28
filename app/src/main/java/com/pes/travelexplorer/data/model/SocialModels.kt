@@ -92,7 +92,44 @@ data class DestinationReview(
     val reviewText: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val likeCount: Int = 0
+    val likeCount: Int = 0,
+    // PUBLIC or PRIVATE (author + accepted friends). Mirrors the author's account
+    // visibility; kept in sync by SocialRepository. Missing on legacy reviews,
+    // which default to PRIVATE so strangers cannot read them until backfilled.
+    val authorVisibility: String = ProfileVisibility.PRIVATE,
+    // Personal travel recommendations. Stored inside the review document, so they
+    // share its visibility, edits and deletion. Not verified endorsements.
+    val recommendations: ReviewRecommendations = ReviewRecommendations()
+)
+
+data class ReviewRecommendations(
+    val stays: List<StayRecommendation> = emptyList(),
+    val restaurants: List<RestaurantRecommendation> = emptyList(),
+    val tips: List<TravelTip> = emptyList()
+)
+
+data class StayRecommendation(
+    val name: String = "",
+    val type: String = "Hotel",
+    val priceRange: String = "",
+    val rating: Int = 0, // 0 = not rated, otherwise 1..5
+    val description: String = ""
+)
+
+data class RestaurantRecommendation(
+    val name: String = "",
+    val cuisine: String = "",
+    val priceRange: String = "",
+    val rating: Int = 0, // 0 = not rated, otherwise 1..5
+    val recommendedDish: String = "",
+    val description: String = ""
+)
+
+data class TravelTip(
+    val tip: String = "",
+    val bestTime: String = "",
+    val transport: String = "",
+    val expenses: String = ""
 )
 
 data class SocialNotification(

@@ -67,6 +67,8 @@ fun ProfileScreen(
     LaunchedEffect(currentUser?.uid) {
         val uid = currentUser?.uid
         if (uid != null) {
+            // Throttled inside the repository; a no-op if it ran recently.
+            repository.repairOwnReviewVisibility()
             repository.getProfile(uid).onSuccess { prof ->
                 if (prof != null) userProfile = prof
             }

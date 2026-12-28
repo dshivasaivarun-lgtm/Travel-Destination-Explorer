@@ -1,7 +1,9 @@
 package com.pes.travelexplorer.ui.social
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -17,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pes.travelexplorer.data.model.DestinationReview
+import com.pes.travelexplorer.data.model.prepared
+import com.pes.travelexplorer.data.model.validationError
 import com.pes.travelexplorer.data.repository.SocialRepository
 import com.pes.travelexplorer.ui.components.ExploAvatar
 import com.pes.travelexplorer.ui.components.ExploCard
@@ -67,6 +71,7 @@ fun DestinationReviewsSection(
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var submitError by remember { mutableStateOf<String?>(null) }
+    val draft = remember { RecommendationDraft() }
 
     var deletingReviewId by remember { mutableStateOf<String?>(null) }
     var reportingReviewId by remember { mutableStateOf<String?>(null) }
@@ -110,6 +115,7 @@ fun DestinationReviewsSection(
                     rating = 5
                     title = ""
                     description = ""
+                    draft.clear()
                     showDialog = true
                 },
                 shape = RoundedCornerShape(10.dp),
@@ -118,6 +124,8 @@ fun DestinationReviewsSection(
                 Text("Write Review", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
+
+        DestinationRecommendationsCard(reviews)
 
         // Rating Summary Card if reviews exist
         if (totalReviews > 0) {
@@ -211,6 +219,7 @@ fun DestinationReviewsSection(
                     rating = 5
                     title = ""
                     description = ""
+                    draft.clear()
                     showDialog = true
                 }
             ) {
@@ -286,6 +295,8 @@ fun DestinationReviewsSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
+                            ReviewRecommendationsBlock(rev.recommendations)
+
                             // Actions Row: Like, Edit, Delete, Report
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -320,6 +331,7 @@ fun DestinationReviewsSection(
                                                 rating = rev.rating
                                                 title = rev.title
                                                 description = rev.reviewText
+                                                draft.load(rev.recommendations)
                                                 showDialog = true
                                             },
                                             modifier = Modifier.size(32.dp)
@@ -352,11 +364,15 @@ fun DestinationReviewsSection(
     // Write / Edit Review Dialog
     if (showDialog) {
         val isEditing = editingReview != null
+        val recError = draft.toModel().prepared().validationError()
         AlertDialog(
             onDismissRequest = { showDialog = false },
             title = { Text(if (isEditing) "Edit Your Review" else "Rate & Review $destinationName", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (submitError != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -404,11 +420,16 @@ fun DestinationReviewsSection(
                         shape = RoundedCornerShape(12.dp),
                         supportingText = { Text("${description.length}/500") }
                     )
+
+                    RecommendationsForm(draft)
+                    if (recError != null) {
+                        Text(recError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = title.isNotBlank() && description.length >= 10,
+                    enabled = title.isNotBlank() && description.length >= 10 && recError == null,
                     onClick = {
                         if (currentUid.isNullOrBlank()) {
                             submitError = "You must be signed in to submit a review."
@@ -416,7 +437,7 @@ fun DestinationReviewsSection(
                         }
                         scope.launch {
                             val res = if (isEditing && editingReview != null) {
-                                repository.editReview(editingReview!!.reviewId, rating, title, description)
+                                repository.editReview(editingReview!!.reviewId, rating, title, description, draft.toModel())
                             } else {
                                 val review = DestinationReview(
                                     destinationId = destinationId,
@@ -424,7 +445,8 @@ fun DestinationReviewsSection(
                                     destinationName = destinationName,
                                     rating = rating,
                                     title = title.trim(),
-                                    reviewText = description.trim()
+                                    reviewText = description.trim(),
+                                    recommendations = draft.toModel()
                                 )
                                 onAddReview(review)
                                 repository.submitReview(review).map { Unit }

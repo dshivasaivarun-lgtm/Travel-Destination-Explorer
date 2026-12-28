@@ -1,62 +1,115 @@
 package com.pes.travelexplorer.data.repository
 
-import android.content.Context
-import android.net.Uri
+import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.WriteBatch
 import com.pes.travelexplorer.data.model.*
-import com.pes.travelexplorer.data.remote.storage.FirebaseStorageService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
+/**
+ * Firestore operations for the social features.
+ *
+ * Privacy model (enforced by firestore.rules; the code only asks for data the rules allow):
+ * - Full profiles: owner, accepted friends, or PUBLIC accounts.
+ * - Strangers see a private account only through searchIndex (display name, username, emoji).
+ * - Reviews: readable if PUBLIC (and the author's account is PUBLIC), or by the author and friends.
+ * - Posts: PUBLIC, FRIENDS (friends only), or PRIVATE (author only).
+ * - Queries are always shaped so each returned document is one the rules allow;
+ *   no code filters a broader download on the client.
+ * Blocked users are hidden on the client as a display filter. Blocking is enforced on writes by the rules.
+ */
 @Suppress("unused")
 class SocialRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val storageService: FirebaseStorageService = FirebaseStorageService()
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
     val currentUid: String?
         get() = try { auth.currentUser?.uid } catch (_: Exception) { null }
 
-    private suspend fun upsertSearchIndex(
-        uid: String,
-        displayName: String,
-        username: String,
-        avatarEmoji: String = "🌍",
-        visitedCount: Int = 0
-    ) {
+    // ---- SEARCH INDEX ----
+
+    /**
+     * Writes the public search entry for [profile]. Never writes private fields.
+     * Partial-match keys (publicNameKey / publicUsernameKey) exist only for PUBLIC accounts,
+     * so a PRIVATE account can only be found by exact username.
+     */
+    private suspend fun syncSearchIndex(profile: UserProfile) {
+        val uid = profile.uid
+        if (uid.isBlank() || profile.username.isBlank()) return
         try {
-            val lowerName = displayName.lowercase().trim()
-            val lowerUsername = username.lowercase().trim()
-            if (uid.isBlank() || lowerUsername.isBlank()) return
-            val indexData = mapOf(
+            val name = profile.displayName.trim()
+            val username = profile.username.trim()
+            val data = mutableMapOf<String, Any>(
                 "uid" to uid,
-                "displayName" to displayName.trim(),
-                "displayNameLowercase" to lowerName,
-                "username" to username.trim(),
-                "usernameLowercase" to lowerUsername,
-                "avatarEmoji" to avatarEmoji.ifBlank { "🌍" },
-                "visitedCount" to visitedCount,
-                "updatedAt" to System.currentTimeMillis()
+                "displayName" to name,
+                "username" to username,
+                "avatarEmoji" to profile.safeAvatarEmoji(),
+                "updatedAt" to System.currentTimeMillis(),
+                // Legacy keys that must not remain in the index.
+                "visitedCount" to FieldValue.delete(),
+                "displayNameLowercase" to FieldValue.delete(),
+                "usernameLowercase" to FieldValue.delete()
             )
-            firestore.collection("searchIndex").document(uid).set(indexData, com.google.firebase.firestore.SetOptions.merge()).await()
-        } catch (_: Exception) {}
+            if (profile.visibility == ProfileVisibility.PUBLIC) {
+                data["publicNameKey"] = name.lowercase()
+                data["publicUsernameKey"] = username.lowercase()
+            } else {
+                data["publicNameKey"] = FieldValue.delete()
+                data["publicUsernameKey"] = FieldValue.delete()
+            }
+            firestore.collection("searchIndex").document(uid).set(data, SetOptions.merge()).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Search index update failed for $uid; search results may be stale.", e)
+        }
     }
 
     // ---- PROFILE ----
 
     suspend fun getProfile(uid: String): Result<UserProfile?> = withContext(Dispatchers.IO) {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return@withContext Result.success(null)
         try {
-            val doc = firestore.collection("users").document(uid).get().await()
-            val profile = doc.toObject(UserProfile::class.java)?.takeIf { it.uid.isNotBlank() }
-                ?: if (doc.exists()) UserProfile(uid = uid) else null
-            if (profile != null) {
-                upsertSearchIndex(uid, profile.displayName, profile.username, profile.avatarEmoji, profile.visitedCount)
-            }
-            Result.success(profile)
+            val doc = withTransientRetry { firestore.collection("users").document(cleanUid).get().await() }
+            if (!doc.exists()) return@withContext Result.success(null)
+            val base = doc.toObject(UserProfile::class.java) ?: UserProfile(uid = cleanUid)
+            // A profile without an explicit visibility is treated as PRIVATE, matching the rules.
+            Result.success(
+                base.copy(
+                    uid = cleanUid,
+                    visibility = doc.getString("visibility") ?: ProfileVisibility.PRIVATE
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            if (isPermissionDenied(e)) {
+                // Private account seen by a non-friend: only the public index entry is readable.
+                return@withContext try {
+                    Result.success(searchEntry(cleanUid))
+                } catch (inner: CancellationException) {
+                    throw inner
+                } catch (_: Exception) {
+                    Result.failure(e)
+                }
+            }
             Result.failure(e)
         }
     }
@@ -68,57 +121,63 @@ class SocialRepository(
         homeCity: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        val usernameLower = username.lowercase().trim()
-        if (usernameLower.isBlank()) return@withContext Result.failure(Exception("Username cannot be blank"))
+        val cleanUsername = username.trim().removePrefix("@")
+        val usernameLower = cleanUsername.lowercase()
+        if (!isValidUsername(cleanUsername)) {
+            return@withContext Result.failure(Exception("Username must be 3-20 characters and contain only letters, numbers, and underscores."))
+        }
 
         try {
+            val profile = UserProfile(
+                uid = uid,
+                displayName = displayName.trim().ifBlank { "Traveler" },
+                username = cleanUsername,
+                usernameLowercase = usernameLower,
+                bio = bio.trim(),
+                homeCity = homeCity.trim(),
+                visibility = ProfileVisibility.PUBLIC
+            )
             firestore.runTransaction { transaction ->
                 val usernameDocRef = firestore.collection("usernames").document(usernameLower)
                 val snapshot = transaction.get(usernameDocRef)
                 if (snapshot.exists() && snapshot.getString("uid") != uid) {
-                    throw IllegalStateException("Username '$username' is already taken.")
+                    throw IllegalStateException("Username '$cleanUsername' is already taken.")
                 }
-
-                val profile = UserProfile(
-                    uid = uid,
-                    displayName = displayName.ifBlank { "Traveler" },
-                    username = username,
-                    usernameLowercase = usernameLower,
-                    bio = bio,
-                    homeCity = homeCity
-                )
-
-                transaction.set(usernameDocRef, mapOf("uid" to uid, "createdAt" to System.currentTimeMillis()))
+                if (!snapshot.exists()) {
+                    transaction.set(usernameDocRef, mapOf("uid" to uid, "createdAt" to System.currentTimeMillis()))
+                }
                 transaction.set(firestore.collection("users").document(uid), profile)
             }.await()
 
-            upsertSearchIndex(uid, displayName, username)
-
+            syncSearchIndex(profile)
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Updates profile fields. Username changes go through [changeUsername]. Changing visibility
+     * also updates the search index and the author's own reviews.
+     */
     suspend fun updateProfile(
         displayName: String,
-        username: String = "",
         bio: String = "",
         homeCity: String = "",
         travelInterests: List<String> = emptyList(),
         travelStyle: String = "",
-        visibility: String = "PUBLIC",
+        visibility: String = ProfileVisibility.PUBLIC,
         profileImageUrl: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         if (displayName.isBlank()) return@withContext Result.failure(Exception("Display name cannot be empty."))
         if (bio.length > 150) return@withContext Result.failure(Exception("Bio must be 150 characters or fewer."))
-
-        val cleanUsername = username.trim().removePrefix("@")
-        val usernameLower = cleanUsername.lowercase()
+        if (visibility !in ALLOWED_VISIBILITIES) return@withContext Result.failure(Exception("Unknown profile visibility."))
 
         try {
-            val updates = mutableMapOf<String, Any>(
+            val updates = mapOf<String, Any>(
                 "uid" to uid,
                 "displayName" to displayName.trim(),
                 "bio" to bio.trim(),
@@ -129,16 +188,10 @@ class SocialRepository(
                 "profileImageUrl" to profileImageUrl,
                 "updatedAt" to System.currentTimeMillis()
             )
-
-            if (cleanUsername.isNotBlank()) {
-                updates["username"] = cleanUsername
-                updates["usernameLowercase"] = usernameLower
+            writeAccountVisibility(uid, visibility) {
+                firestore.collection("users").document(uid).set(updates, SetOptions.merge()).await()
             }
-
-            firestore.collection("users").document(uid).set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
-
-            val currentProf = getProfile(uid).getOrNull()
-            upsertSearchIndex(uid, displayName, currentProf?.username ?: cleanUsername, currentProf?.avatarEmoji ?: "🌍", currentProf?.visitedCount ?: 0)
+            refreshOwnPublicState(uid)
 
             auth.currentUser?.let { user ->
                 try {
@@ -150,6 +203,8 @@ class SocialRepository(
             }
 
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -163,19 +218,20 @@ class SocialRepository(
                 "avatarEmoji" to emoji,
                 "updatedAt" to System.currentTimeMillis()
             )
-            firestore.collection("users").document(uid).set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
-
-            val currentProf = getProfile(uid).getOrNull()
-            if (currentProf != null) {
-                upsertSearchIndex(uid, currentProf.displayName, currentProf.username, emoji, currentProf.visitedCount)
-            }
-
+            firestore.collection("users").document(uid).set(updates, SetOptions.merge()).await()
+            refreshOwnPublicState(uid)
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Moves the username to [newUsername]: reserve the new name, update the profile
+     * (the rules allow this only onto a name the user has reserved), then release the old name.
+     */
     suspend fun changeUsername(newUsername: String): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         val trimmed = newUsername.trim()
@@ -186,115 +242,86 @@ class SocialRepository(
         }
         val newLower = trimmed.lowercase()
         try {
-            val profileDoc = firestore.collection("users").document(uid).get().await()
-            val oldLower = profileDoc.getString("usernameLowercase").orEmpty()
+            val userRef = firestore.collection("users").document(uid)
+            val oldLower = userRef.get().await().getString("usernameLowercase").orEmpty()
 
-            if (oldLower == newLower) {
-                firestore.collection("users").document(uid).update(
+            val newRef = firestore.collection("usernames").document(newLower)
+            val newSnap = newRef.get().await()
+            if (newSnap.exists() && newSnap.getString("uid") != uid) {
+                throw IllegalStateException("Username '$trimmed' is already taken.")
+            }
+            val reservedNow = !newSnap.exists()
+            if (reservedNow) {
+                newRef.set(mapOf("uid" to uid, "createdAt" to System.currentTimeMillis())).await()
+            }
+
+            try {
+                userRef.update(
                     mapOf(
                         "username" to trimmed,
                         "usernameLowercase" to newLower,
                         "updatedAt" to System.currentTimeMillis()
                     )
                 ).await()
-                return@withContext Result.success(Unit)
+            } catch (e: Exception) {
+                if (reservedNow) runCatching { newRef.delete().await() }
+                throw e
             }
 
-            firestore.runTransaction { transaction ->
-                val newRef = firestore.collection("usernames").document(newLower)
-                val snap = transaction.get(newRef)
-                if (snap.exists() && snap.getString("uid") != uid) {
-                    throw IllegalStateException("Username '$trimmed' is already taken.")
-                }
-                transaction.set(newRef, mapOf("uid" to uid, "createdAt" to System.currentTimeMillis()))
-                transaction.update(
-                    firestore.collection("users").document(uid),
-                    mapOf(
-                        "username" to trimmed,
-                        "usernameLowercase" to newLower,
-                        "updatedAt" to System.currentTimeMillis()
-                    )
-                )
-                if (oldLower.isNotBlank() && oldLower != newLower) {
-                    transaction.delete(firestore.collection("usernames").document(oldLower))
-                }
-            }.await()
+            if (oldLower.isNotBlank() && oldLower != newLower) {
+                runCatching { firestore.collection("usernames").document(oldLower).delete().await() }
+            }
+            refreshOwnPublicState(uid)
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun uploadProfilePicture(context: Context, uri: Uri): Result<String> {
-        val result = storageService.uploadProfilePicture(context, uri)
-        result.onSuccess { url ->
-            currentUid?.let { uid ->
-                try {
-                    firestore.collection("users").document(uid).update(
-                        mapOf("profileImageUrl" to url, "updatedAt" to System.currentTimeMillis())
-                    ).await()
-                } catch (_: Exception) {}
-            }
-        }
-        return result
-    }
-
-    suspend fun removeProfilePicture(): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
-            firestore.collection("users").document(uid).update(
-                mapOf("profileImageUrl" to "", "updatedAt" to System.currentTimeMillis())
-            ).await()
-            storageService.deleteProfilePicture()
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
+    /**
+     * Find People search. Exact username matches any account; partial matches (username or
+     * display name, case-insensitive prefix) return PUBLIC accounts only. Never downloads the index.
+     */
     suspend fun searchUsers(queryStr: String): Result<List<UserProfile>> = withContext(Dispatchers.IO) {
         val cleanQuery = queryStr.lowercase().trim().removePrefix("@")
         if (cleanQuery.isBlank()) return@withContext Result.success(emptyList())
 
         try {
-            val targetUids = mutableSetOf<String>()
+            val me = currentUid
+            val found = LinkedHashMap<String, UserProfile>()
 
-            try {
-                val directDoc = firestore.collection("usernames").document(cleanQuery).get().await()
-                if (directDoc.exists()) {
-                    directDoc.getString("uid")?.let { targetUids.add(it) }
-                }
-            } catch (_: Exception) {}
+            // 1. Exact username (any visibility).
+            readOrNull(firestore.collection("usernames").document(cleanQuery))
+                ?.getString("uid")
+                ?.takeIf { it != me }
+                ?.let { exactUid -> searchEntry(exactUid)?.let { found[exactUid] = it } }
 
-            try {
-                val prefixSnap = firestore.collection("searchIndex")
-                    .limit(100)
-                    .get()
-                    .await()
-
-                prefixSnap.documents.forEach { doc ->
-                    val uid = doc.getString("uid") ?: doc.id
-                    val dName = doc.getString("displayNameLowercase").orEmpty()
-                    val uName = doc.getString("usernameLowercase").orEmpty()
-                    if (dName.contains(cleanQuery) || uName.contains(cleanQuery) || cleanQuery.contains(uName)) {
-                        targetUids.add(uid)
-                    }
-                }
-            } catch (_: Exception) {}
-
-            targetUids.remove(currentUid)
-
-            val profiles = mutableListOf<UserProfile>()
-            for (uid in targetUids) {
-                try {
-                    val prof = getProfile(uid).getOrNull()
-                    if (prof != null && prof.uid.isNotBlank() && canViewUserContent(prof.uid, currentUid)) {
-                        profiles.add(prof)
-                    }
-                } catch (_: Exception) {}
+            // 2. Partial match, PUBLIC accounts only (PRIVATE accounts have no partial keys).
+            val end = cleanQuery + "\uf8ff"
+            val byUsername = firestore.collection("searchIndex")
+                .whereGreaterThanOrEqualTo("publicUsernameKey", cleanQuery)
+                .whereLessThan("publicUsernameKey", end)
+                .limit(SEARCH_LIMIT)
+                .get().await()
+            val byName = firestore.collection("searchIndex")
+                .whereGreaterThanOrEqualTo("publicNameKey", cleanQuery)
+                .whereLessThan("publicNameKey", end)
+                .limit(SEARCH_LIMIT)
+                .get().await()
+            (byUsername.documents + byName.documents).forEach { doc ->
+                if (doc.id != me && !found.containsKey(doc.id)) found[doc.id] = doc.toIndexProfile()
             }
 
-            Result.success(profiles)
+            // Hide people either side has blocked.
+            val blocked = blockedIds(me)
+            val visible = found.values.filter { profile ->
+                profile.uid !in blocked && !isBlockedBy(profile.uid, me)
+            }
+            Result.success(visible.take(SEARCH_LIMIT.toInt() * 2))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -303,130 +330,119 @@ class SocialRepository(
     // ---- USER CONTENT ----
 
     suspend fun getUserPosts(uid: String): Result<List<SocialPost>> = withContext(Dispatchers.IO) {
+        val target = uid.trim()
+        if (target.isBlank()) return@withContext Result.success(emptyList())
         try {
-            val snapshot = firestore.collection("posts")
-                .whereEqualTo("authorUid", uid)
+            val me = currentUid
+            val base = firestore.collection("posts").whereEqualTo("authorUid", target)
+            val query = when {
+                target == me -> base
+                isFriendOf(target) -> base.whereIn("visibility", listOf(POST_PUBLIC, POST_FRIENDS))
+                else -> base.whereEqualTo("visibility", POST_PUBLIC)
+            }
+            val posts = query
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(50)
                 .get()
                 .await()
-            Result.success(snapshot.toObjects(SocialPost::class.java))
+                .toPosts()
+            Result.success(posts)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Reviews by [uid]. For the signed-in user this also backfills the visibility field on
+     * their reviews (legacy reviews are private to others until then).
+     */
     suspend fun getUserReviews(uid: String): Result<List<DestinationReview>> = withContext(Dispatchers.IO) {
         val cleanUid = uid.trim()
         if (cleanUid.isBlank()) return@withContext Result.success(emptyList())
         try {
-            val myReviewsList = try {
-                val mySnap = firestore.collection("users").document(cleanUid)
-                    .collection("myReviews")
-                    .get()
-                    .await()
-                mySnap.toObjects(DestinationReview::class.java)
-            } catch (_: Exception) {
-                emptyList()
+            if (cleanUid == currentUid) {
+                val visibility = getProfile(cleanUid).getOrNull()?.visibility ?: ProfileVisibility.PRIVATE
+                val reviews = syncOwnReviewVisibility(cleanUid, visibility)
+                return@withContext Result.success(reviews.sortedByDescending { it.createdAt })
             }
-
-            val globalList = try {
-                val globalSnap = firestore.collection("reviews")
-                    .whereEqualTo("authorUid", cleanUid)
-                    .get()
-                    .await()
-                globalSnap.toObjects(DestinationReview::class.java)
-            } catch (_: Exception) {
-                emptyList()
-            }
-
-            val combined = (myReviewsList + globalList)
-                .distinctBy { it.reviewId }
-                .sortedByDescending { it.createdAt }
-
-            Result.success(combined)
+            // Someone else's reviews: only what the rules allow this viewer to read.
+            val base = firestore.collection("reviews").whereEqualTo("authorUid", cleanUid)
+            val query = if (isFriendOf(cleanUid)) base
+            else base.whereEqualTo("authorVisibility", ProfileVisibility.PUBLIC)
+            Result.success(query.get().await().toReviews().sortedByDescending { it.createdAt })
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun canViewUserContent(authorUid: String, viewerUid: String?): Boolean = withContext(Dispatchers.IO) {
-        if (authorUid.isBlank()) return@withContext false
-        if (viewerUid != null && authorUid == viewerUid) return@withContext true
-
-        try {
-            if (viewerUid != null) {
-                val blockedByMe = firestore.collection("users").document(viewerUid)
-                    .collection("blockedUsers").document(authorUid).get().await().exists()
-                val blockedMe = firestore.collection("users").document(authorUid)
-                    .collection("blockedUsers").document(viewerUid).get().await().exists()
-                if (blockedByMe || blockedMe) return@withContext false
-            }
-
-            val authorProfile = getProfile(authorUid).getOrNull() ?: return@withContext false
-            val visibility = authorProfile.visibility.ifBlank {
-                if (authorProfile.privacySettings["isPublicProfile"] == false) ProfileVisibility.PRIVATE else ProfileVisibility.PUBLIC
-            }
-
-            if (visibility == ProfileVisibility.PUBLIC) {
-                return@withContext true
-            }
-
-            if (viewerUid == null) return@withContext false
-
-            val isFriend = firestore.collection("users").document(authorUid)
-                .collection("friends").document(viewerUid).get().await().exists()
-
-            return@withContext isFriend
-        } catch (_: Exception) {
-            return@withContext false
-        }
-    }
-
+    /** Reviews of one destination that the viewer may read: public, own, and friends'. */
     suspend fun getDestinationReviews(entityId: String): Result<List<DestinationReview>> = withContext(Dispatchers.IO) {
         val cleanId = entityId.trim()
         if (cleanId.isBlank()) return@withContext Result.success(emptyList())
-        val viewerUid = currentUid
         try {
-            val snapshot = firestore.collection("reviews")
-                .whereEqualTo("destinationId", cleanId)
-                .get()
-                .await()
+            val me = currentUid
+            val byDestination = firestore.collection("reviews").whereEqualTo("destinationId", cleanId)
+            val results = mutableListOf<List<DestinationReview>>()
 
-            var list = snapshot.toObjects(DestinationReview::class.java)
+            results += byDestination
+                .whereEqualTo("authorVisibility", ProfileVisibility.PUBLIC)
+                .get().await().toReviews()
 
-            if (list.isEmpty()) {
-                val fallbackSnapshot = firestore.collection("reviews")
-                    .whereEqualTo("entityId", cleanId)
-                    .get()
-                    .await()
-                list = fallbackSnapshot.toObjects(DestinationReview::class.java)
+            if (me != null) {
+                results += byDestination.whereEqualTo("authorUid", me).get().await().toReviews()
+                getFriendUids(me).chunked(WHERE_IN_LIMIT).forEach { chunk ->
+                    results += byDestination.whereIn("authorUid", chunk).get().await().toReviews()
+                }
             }
 
-            val authorizedList = list.filter { review ->
-                canViewUserContent(review.authorUid, viewerUid)
-            }.sortedByDescending { it.createdAt }
-
-            Result.success(authorizedList)
+            val blocked = blockedIds(me)
+            val merged = results.flatten()
+                .filter { it.authorUid !in blocked }
+                .distinctBy { it.reviewId }
+                .sortedByDescending { it.createdAt }
+            Result.success(merged)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     suspend fun getCommunityReviewsFeed(): Result<List<DestinationReview>> = withContext(Dispatchers.IO) {
-        val viewerUid = currentUid
         try {
-            val snapshot = firestore.collection("reviews")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(50)
-                .get()
-                .await()
+            val me = currentUid
+            val results = mutableListOf<List<DestinationReview>>()
 
-            val list = snapshot.toObjects(DestinationReview::class.java)
-            val authorizedList = list.filter { review ->
-                canViewUserContent(review.authorUid, viewerUid)
+            results += firestore.collection("reviews")
+                .whereEqualTo("authorVisibility", ProfileVisibility.PUBLIC)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(FEED_LIMIT)
+                .get().await().toReviews()
+
+            if (me != null) {
+                getFriendUids(me).chunked(WHERE_IN_LIMIT).forEach { chunk ->
+                    results += firestore.collection("reviews")
+                        .whereIn("authorUid", chunk)
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(FEED_LIMIT)
+                        .get().await().toReviews()
+                }
             }
-            Result.success(authorizedList)
+
+            val blocked = blockedIds(me)
+            Result.success(
+                results.flatten()
+                    .filter { it.authorUid !in blocked }
+                    .distinctBy { it.reviewId }
+                    .sortedByDescending { it.createdAt }
+                    .take(FEED_LIMIT.toInt())
+            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -435,7 +451,9 @@ class SocialRepository(
     suspend fun getPost(postId: String): Result<SocialPost?> = withContext(Dispatchers.IO) {
         try {
             val doc = firestore.collection("posts").document(postId).get().await()
-            Result.success(doc.toObject(SocialPost::class.java))
+            Result.success(doc.toObject(SocialPost::class.java)?.copy(postId = doc.id))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -450,6 +468,8 @@ class SocialRepository(
                 .get()
                 .await()
             Result.success(snapshot.toObjects(PostComment::class.java))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -461,8 +481,8 @@ class SocialRepository(
         if (trimmed.isBlank()) return@withContext Result.failure(Exception("Comment cannot be empty"))
 
         try {
-            val commentRef = firestore.collection("posts").document(postId).collection("comments").document()
             val postRef = firestore.collection("posts").document(postId)
+            val commentRef = postRef.collection("comments").document()
             val authorProfile = getProfile(uid).getOrNull()
 
             val comment = PostComment(
@@ -475,54 +495,65 @@ class SocialRepository(
                 createdAt = System.currentTimeMillis()
             )
 
+            var postAuthor = ""
             firestore.runTransaction { transaction ->
-                transaction.set(commentRef, comment)
+                // All reads before writes.
                 val postSnap = transaction.get(postRef)
+                postAuthor = postSnap.getString("authorUid").orEmpty()
                 val currentCount = postSnap.getLong("commentCount") ?: 0
+                transaction.set(commentRef, comment)
                 transaction.update(postRef, "commentCount", currentCount + 1)
             }.await()
 
+            if (postAuthor.isNotBlank() && postAuthor != uid) {
+                sendNotification(postAuthor, NOTIF_POST_COMMENT, actorDisplayName(), postId)
+            }
             Result.success(commentRef.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     suspend fun likePost(postId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
-            val ref = firestore.collection("posts").document(postId)
-            val likeRef = ref.collection("likes").document(uid)
-            firestore.runTransaction { transaction ->
-                val likeSnap = transaction.get(likeRef)
-                val postSnap = transaction.get(ref)
-                val currentLikes = postSnap.getLong("likeCount") ?: 0
-                if (!likeSnap.exists()) {
-                    transaction.set(likeRef, mapOf("uid" to uid, "createdAt" to System.currentTimeMillis()))
-                    transaction.update(ref, "likeCount", currentLikes + 1)
-                }
-            }.await()
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        setPostLike(postId, like = true)
     }
 
     suspend fun unlikePost(postId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
-            val ref = firestore.collection("posts").document(postId)
-            val likeRef = ref.collection("likes").document(uid)
+        setPostLike(postId, like = false)
+    }
+
+    private suspend fun setPostLike(postId: String, like: Boolean): Result<Unit> {
+        val uid = currentUid ?: return Result.failure(Exception("Not authenticated"))
+        return try {
+            val postRef = firestore.collection("posts").document(postId)
+            val likeRef = postRef.collection("likes").document(uid)
+            var postAuthor = ""
+            var changed = false
             firestore.runTransaction { transaction ->
                 val likeSnap = transaction.get(likeRef)
-                val postSnap = transaction.get(ref)
+                val postSnap = transaction.get(postRef)
+                postAuthor = postSnap.getString("authorUid").orEmpty()
                 val currentLikes = postSnap.getLong("likeCount") ?: 0
-                if (likeSnap.exists()) {
+                changed = false
+                if (like && !likeSnap.exists()) {
+                    transaction.set(likeRef, mapOf("uid" to uid, "createdAt" to System.currentTimeMillis()))
+                    transaction.update(postRef, "likeCount", currentLikes + 1)
+                    changed = true
+                } else if (!like && likeSnap.exists()) {
                     transaction.delete(likeRef)
-                    transaction.update(ref, "likeCount", maxOf(0, currentLikes - 1))
+                    transaction.update(postRef, "likeCount", maxOf(0, currentLikes - 1))
+                    changed = true
                 }
             }.await()
+
+            if (like && changed && postAuthor.isNotBlank() && postAuthor != uid) {
+                sendNotification(postAuthor, NOTIF_POST_LIKE, actorDisplayName(), postId)
+            }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -542,6 +573,8 @@ class SocialRepository(
             )
             reportRef.set(report).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -550,21 +583,15 @@ class SocialRepository(
     suspend fun getFriendsActivityFeed(): Result<List<SocialPost>> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         try {
-            val friendsRes = getFriends(uid)
-            val friends = friendsRes.getOrNull().orEmpty()
-            val friendUids = friends.map { it.uid } + uid
-
-            if (friendUids.isEmpty()) return@withContext Result.success(emptyList())
-
-            val snapshot = firestore.collection("posts")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(50)
-                .get()
-                .await()
-
-            val posts = snapshot.toObjects(SocialPost::class.java).filter { it.authorUid in friendUids }
-            val authorizedPosts = posts.filter { canViewUserContent(it.authorUid, uid) }
-            Result.success(authorizedPosts)
+            val blocked = blockedIds(uid)
+            val posts = friendActivityPosts(uid, includeSelf = false)
+            Result.success(
+                posts.filter { it.authorUid !in blocked }
+                    .sortedByDescending { it.createdAt }
+                    .take(FEED_LIMIT.toInt())
+            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -580,6 +607,8 @@ class SocialRepository(
                 }
             }.await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -590,11 +619,17 @@ class SocialRepository(
         try {
             firestore.collection("users").document(uid).collection("notifications").document(notificationId).delete().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Saves the account visibility, then refreshes the search index and the author's reviews
+     * so the change takes effect for existing content immediately.
+     */
     suspend fun updatePrivacySettings(
         visibility: String,
         postVisibility: String,
@@ -602,6 +637,7 @@ class SocialRepository(
         privacyMap: Map<String, Boolean>
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        if (visibility !in ALLOWED_VISIBILITIES) return@withContext Result.failure(Exception("Unknown profile visibility."))
         try {
             val updates = mapOf(
                 "visibility" to visibility,
@@ -613,8 +649,13 @@ class SocialRepository(
                 ),
                 "updatedAt" to System.currentTimeMillis()
             )
-            firestore.collection("users").document(uid).update(updates).await()
+            writeAccountVisibility(uid, visibility) {
+                firestore.collection("users").document(uid).update(updates).await()
+            }
+            refreshOwnPublicState(uid)
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -633,6 +674,8 @@ class SocialRepository(
             val list = snapshot.toObjects(FriendRequest::class.java)
                 .filter { it.receiverUid == uid }
             Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -649,6 +692,8 @@ class SocialRepository(
             val list = snapshot.toObjects(FriendRequest::class.java)
                 .filter { it.senderUid == uid }
             Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -656,57 +701,56 @@ class SocialRepository(
 
     suspend fun getFriends(uid: String): Result<List<UserProfile>> = withContext(Dispatchers.IO) {
         try {
-            val friendDocs = firestore.collection("users").document(uid)
-                .collection("friends")
-                .limit(100)
-                .get()
-                .await()
-            val friendUids = friendDocs.documents.mapNotNull { it.getString("friendUid") ?: it.id }
-            val profiles = mutableListOf<UserProfile>()
-            for (fUid in friendUids) {
-                getProfile(fUid).getOrNull()?.let { profiles.add(it) }
-            }
+            val profiles = getFriendUids(uid).mapNotNull { getProfile(it).getOrNull() }
             Result.success(profiles)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Relationship between the signed-in user and [otherUid]. Each read is handled on its own:
+     * a document the rules deny is treated as absent, so one denied read cannot hide the others.
+     */
     suspend fun getFriendshipStatus(otherUid: String): FriendshipStatusResult = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext FriendshipStatusResult(FriendshipStatus.NOT_FRIENDS, null)
         if (uid == otherUid) return@withContext FriendshipStatusResult(FriendshipStatus.FRIENDS, null)
-        try {
-            val blockedByMe = firestore.collection("users").document(uid)
-                .collection("blockedUsers").document(otherUid).get().await().exists()
-            val blockedMe = firestore.collection("users").document(otherUid)
-                .collection("blockedUsers").document(uid).get().await().exists()
-            if (blockedByMe || blockedMe) {
-                return@withContext FriendshipStatusResult(FriendshipStatus.BLOCKED, null)
-            }
 
-            val isFriend = firestore.collection("users").document(uid)
-                .collection("friends").document(otherUid).get().await().exists()
-            if (isFriend) return@withContext FriendshipStatusResult(FriendshipStatus.FRIENDS, null)
-
-            val outReqId = "${uid}_$otherUid"
-            val outSnap = firestore.collection("users").document(otherUid)
-                .collection("friendRequests").document(outReqId).get().await()
-            if (outSnap.exists() && outSnap.getString("status") == "PENDING") {
-                return@withContext FriendshipStatusResult(FriendshipStatus.REQUEST_SENT, null)
-            }
-
-            val inReqId = "${otherUid}_$uid"
-            val inSnap = firestore.collection("users").document(uid)
-                .collection("friendRequests").document(inReqId).get().await()
-            if (inSnap.exists() && inSnap.getString("status") == "PENDING") {
-                val req = inSnap.toObject(FriendRequest::class.java)?.copy(id = inReqId)
-                return@withContext FriendshipStatusResult(FriendshipStatus.REQUEST_RECEIVED, req)
-            }
-
-            FriendshipStatusResult(FriendshipStatus.NOT_FRIENDS, null)
-        } catch (_: Exception) {
-            FriendshipStatusResult(FriendshipStatus.NOT_FRIENDS, null)
+        val blockedByMe = readOrNull(
+            firestore.collection("users").document(uid).collection("blockedUsers").document(otherUid)
+        )?.exists() == true
+        val blockedMe = readOrNull(
+            firestore.collection("users").document(otherUid).collection("blockedUsers").document(uid)
+        )?.exists() == true
+        if (blockedByMe || blockedMe) {
+            return@withContext FriendshipStatusResult(FriendshipStatus.BLOCKED, null)
         }
+
+        val isFriend = readOrNull(
+            firestore.collection("users").document(uid).collection("friends").document(otherUid)
+        )?.exists() == true
+        if (isFriend) return@withContext FriendshipStatusResult(FriendshipStatus.FRIENDS, null)
+
+        val outSnap = readOrNull(
+            firestore.collection("users").document(otherUid)
+                .collection("friendRequests").document("${uid}_$otherUid")
+        )
+        if (outSnap?.exists() == true && outSnap.getString("status") == "PENDING") {
+            return@withContext FriendshipStatusResult(FriendshipStatus.REQUEST_SENT, null)
+        }
+
+        val inId = "${otherUid}_$uid"
+        val inSnap = readOrNull(
+            firestore.collection("users").document(uid).collection("friendRequests").document(inId)
+        )
+        if (inSnap?.exists() == true && inSnap.getString("status") == "PENDING") {
+            val req = inSnap.toObject(FriendRequest::class.java)?.copy(id = inId)
+            return@withContext FriendshipStatusResult(FriendshipStatus.REQUEST_RECEIVED, req)
+        }
+
+        FriendshipStatusResult(FriendshipStatus.NOT_FRIENDS, null)
     }
 
     suspend fun removeFriend(otherUid: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -717,17 +761,39 @@ class SocialRepository(
                 batch.delete(firestore.collection("users").document(otherUid).collection("friends").document(uid))
             }.await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Sends a request, unless the two users are already friends, blocked, or a request is
+     * already pending in either direction. An old REJECTED or CANCELED request is removed first,
+     * because the rules do not allow updating it back to PENDING.
+     */
     suspend fun sendFriendRequest(receiverUid: String, receiverName: String = ""): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         if (uid == receiverUid) return@withContext Result.failure(Exception("Cannot send friend request to yourself"))
 
         try {
+            when (getFriendshipStatus(receiverUid).status) {
+                FriendshipStatus.FRIENDS -> return@withContext Result.failure(Exception("You are already friends."))
+                FriendshipStatus.REQUEST_SENT -> return@withContext Result.failure(Exception("A friend request is already pending."))
+                FriendshipStatus.REQUEST_RECEIVED -> return@withContext Result.failure(
+                    Exception("This user already sent you a request. Accept it from Friend Requests.")
+                )
+                FriendshipStatus.BLOCKED -> return@withContext Result.failure(Exception("You cannot send a friend request to this user."))
+            }
+
             val reqId = "${uid}_$receiverUid"
+            val reqRef = firestore.collection("users").document(receiverUid)
+                .collection("friendRequests").document(reqId)
+            if (readOrNull(reqRef)?.exists() == true) {
+                reqRef.delete().await()
+            }
+
             val senderProfile = getProfile(uid).getOrNull()
             val request = FriendRequest(
                 id = reqId,
@@ -738,18 +804,18 @@ class SocialRepository(
                 receiverUid = receiverUid,
                 status = "PENDING"
             )
-
-            firestore.collection("users").document(receiverUid)
-                .collection("friendRequests").document(reqId).set(request).await()
+            reqRef.set(request).await()
 
             sendNotification(
                 recipientUid = receiverUid,
-                type = "FRIEND_REQUEST",
+                type = NOTIF_FRIEND_REQUEST,
                 actorName = senderProfile?.displayName ?: "A traveler",
                 relatedId = reqId
             )
 
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -759,6 +825,7 @@ class SocialRepository(
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
 
         try {
+            // Both friend documents and the status change commit together.
             firestore.runBatch { batch ->
                 val friendRef1 = firestore.collection("users").document(uid).collection("friends").document(request.senderUid)
                 val friendRef2 = firestore.collection("users").document(request.senderUid).collection("friends").document(uid)
@@ -772,12 +839,14 @@ class SocialRepository(
 
             sendNotification(
                 recipientUid = request.senderUid,
-                type = "FRIEND_ACCEPT",
-                actorName = auth.currentUser?.displayName ?: "Your friend",
+                type = NOTIF_FRIEND_ACCEPT,
+                actorName = actorDisplayName(),
                 relatedId = request.id
             )
 
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -790,6 +859,8 @@ class SocialRepository(
                 .collection("friendRequests").document(request.id)
                 .update("status", "REJECTED", "updatedAt", System.currentTimeMillis()).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -802,6 +873,8 @@ class SocialRepository(
                 .collection("friendRequests").document(requestId)
                 .update("status", "CANCELED", "updatedAt", System.currentTimeMillis()).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -811,6 +884,7 @@ class SocialRepository(
 
     suspend fun blockUser(otherUid: String): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        if (uid == otherUid) return@withContext Result.failure(Exception("You cannot block yourself."))
         try {
             firestore.collection("users").document(uid)
                 .collection("blockedUsers").document(otherUid)
@@ -821,6 +895,8 @@ class SocialRepository(
                 batch.delete(firestore.collection("users").document(otherUid).collection("friends").document(uid))
             }.await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -832,6 +908,8 @@ class SocialRepository(
             firestore.collection("users").document(uid)
                 .collection("blockedUsers").document(otherUid).delete().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -847,6 +925,8 @@ class SocialRepository(
                 getProfile(bUid).getOrNull() ?: UserProfile(uid = bUid, displayName = "Traveler", username = "")
             }
             Result.success(profiles)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -868,25 +948,35 @@ class SocialRepository(
             )
             ref.set(newPost).await()
             Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    /** Community feed: PUBLIC posts plus the signed-in user's and friends' visible posts. */
     suspend fun getPostsFeed(): Result<List<SocialPost>> = withContext(Dispatchers.IO) {
         try {
-            val snapshot = firestore.collection("posts")
+            val me = currentUid
+            val publicPosts = firestore.collection("posts")
+                .whereEqualTo("visibility", POST_PUBLIC)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(30)
                 .get()
                 .await()
-
-            val posts = snapshot.toObjects(SocialPost::class.java)
-            val viewerUid = currentUid
-            val authorizedPosts = posts.filter { post ->
-                canViewUserContent(post.authorUid, viewerUid)
-            }
-            Result.success(authorizedPosts)
+                .toPosts()
+            val friendPosts = if (me != null) friendActivityPosts(me, includeSelf = true) else emptyList()
+            val blocked = blockedIds(me)
+            Result.success(
+                (publicPosts + friendPosts)
+                    .filter { it.authorUid !in blocked }
+                    .distinctBy { it.postId }
+                    .sortedByDescending { it.createdAt }
+                    .take(FEED_LIMIT.toInt())
+            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -894,10 +984,14 @@ class SocialRepository(
 
     // ---- REVIEWS ----
 
+    /**
+     * Creates the signed-in user's review for a destination. Fails if one already exists
+     * (the user edits it instead). Stores the author's current visibility on the review.
+     */
     suspend fun submitReview(review: DestinationReview): Result<String> = withContext(Dispatchers.IO) {
         val uid = currentUid
         if (uid.isNullOrBlank()) {
-            android.util.Log.e("SocialRepository", "submitReview failed: User not authenticated")
+            Log.e(TAG, "submitReview failed: User not authenticated")
             return@withContext Result.failure(Exception("Not authenticated"))
         }
         if (review.rating !in 1..5) {
@@ -906,18 +1000,23 @@ class SocialRepository(
         if (review.title.isBlank() || review.reviewText.isBlank()) {
             return@withContext Result.failure(Exception("Review title and text cannot be empty."))
         }
+        val recs = review.recommendations.prepared()
+        recs.validationError()?.let { return@withContext Result.failure(Exception(it)) }
 
         val destId = review.destinationId.ifBlank { review.entityId }.ifBlank { "general" }
         val typeStr = review.destinationType.ifBlank { review.entityType }.ifBlank { "COUNTRY" }
         val reviewId = "${uid}_$destId"
 
-        android.util.Log.d("SocialRepository", "Submitting review: reviewId=$reviewId, uid=$uid, destId=$destId, type=$typeStr")
-
         try {
             val ref = firestore.collection("reviews").document(reviewId)
-            val userReviewRef = firestore.collection("users").document(uid).collection("myReviews").document(reviewId)
+            if (readOrNull(ref)?.exists() == true) {
+                return@withContext Result.failure(Exception("You have already reviewed this place. Edit your review instead."))
+            }
+
             val userRef = firestore.collection("users").document(uid)
+            val userReviewRef = userRef.collection("myReviews").document(reviewId)
             val authorProfile = getProfile(uid).getOrNull()
+            val now = System.currentTimeMillis()
 
             val newReview = review.copy(
                 reviewId = reviewId,
@@ -930,50 +1029,77 @@ class SocialRepository(
                 authorName = authorProfile?.displayName ?: "Traveler",
                 authorUsername = authorProfile?.username ?: "",
                 authorAvatarEmoji = authorProfile?.safeAvatarEmoji() ?: "🌍",
-                updatedAt = System.currentTimeMillis()
+                authorVisibility = reviewVisibilityFor(authorProfile?.visibility ?: ProfileVisibility.PRIVATE),
+                recommendations = recs,
+                createdAt = now,
+                updatedAt = now,
+                likeCount = 0
             )
 
             firestore.runTransaction { transaction ->
-                val reviewSnap = transaction.get(ref)
-                val isExisting = reviewSnap.exists()
+                // All reads before writes.
+                val existing = transaction.get(ref)
+                val userSnap = transaction.get(userRef)
+                if (existing.exists()) {
+                    throw IllegalStateException("You have already reviewed this place. Edit your review instead.")
+                }
                 transaction.set(ref, newReview)
                 transaction.set(userReviewRef, newReview)
-
-                if (!isExisting) {
-                    val userSnap = transaction.get(userRef)
-                    val currentReviews = userSnap.getLong("reviewCount") ?: 0
-                    transaction.update(userRef, "reviewCount", currentReviews + 1)
-                }
+                val currentReviews = userSnap.getLong("reviewCount") ?: 0
+                transaction.update(userRef, "reviewCount", currentReviews + 1)
             }.await()
 
-            android.util.Log.d("SocialRepository", "Successfully committed review to Firestore: $reviewId")
             Result.success(reviewId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            android.util.Log.e("SocialRepository", "Failed to save review to Firestore: ${e.localizedMessage}", e)
+            Log.e(TAG, "Failed to save review: ${e.localizedMessage}", e)
             Result.failure(e)
         }
     }
 
-    suspend fun editReview(reviewId: String, rating: Int, title: String, reviewText: String): Result<Unit> = withContext(Dispatchers.IO) {
+    /**
+     * Updates the review text and rating. [recommendations] replaces the stored set as a whole
+     * (no duplicates); pass an empty value to clear them.
+     */
+    suspend fun editReview(
+        reviewId: String,
+        rating: Int,
+        title: String,
+        reviewText: String,
+        recommendations: ReviewRecommendations = ReviewRecommendations()
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         if (rating !in 1..5) return@withContext Result.failure(Exception("Rating must be between 1 and 5 stars."))
         if (title.isBlank() || reviewText.isBlank()) return@withContext Result.failure(Exception("Title and review cannot be empty."))
+        val recs = recommendations.prepared()
+        recs.validationError()?.let { return@withContext Result.failure(Exception(it)) }
         try {
             val ref = firestore.collection("reviews").document(reviewId)
             val userReviewRef = firestore.collection("users").document(uid).collection("myReviews").document(reviewId)
             val snap = ref.get().await()
-            if (snap.getString("authorUid") != uid) {
+            if (!snap.exists() || snap.getString("authorUid") != uid) {
                 return@withContext Result.failure(Exception("You can only edit your own reviews."))
             }
-            val updates = mapOf(
+            val visibility = reviewVisibilityFor(
+                getProfile(uid).getOrNull()?.visibility ?: ProfileVisibility.PRIVATE
+            )
+            val updates = mapOf<String, Any>(
                 "rating" to rating,
                 "title" to title.trim(),
                 "reviewText" to reviewText.trim(),
+                "authorVisibility" to visibility,
+                "recommendations" to recs,
                 "updatedAt" to System.currentTimeMillis()
             )
-            ref.update(updates).await()
-            try { userReviewRef.update(updates).await() } catch (_: Exception) {}
+            // Both copies change in one batch.
+            firestore.runBatch { batch ->
+                batch.update(ref, updates)
+                batch.set(userReviewRef, updates, SetOptions.merge())
+            }.await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -983,49 +1109,72 @@ class SocialRepository(
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         try {
             val ref = firestore.collection("reviews").document(reviewId)
-            val userReviewRef = firestore.collection("users").document(uid).collection("myReviews").document(reviewId)
             val userRef = firestore.collection("users").document(uid)
-            val snap = ref.get().await()
-            if (snap.getString("authorUid") != uid) {
-                return@withContext Result.failure(Exception("You can only delete your own reviews."))
-            }
+            val userReviewRef = userRef.collection("myReviews").document(reviewId)
 
             firestore.runTransaction { transaction ->
-                transaction.delete(ref)
-                transaction.delete(userReviewRef)
+                // All reads before writes.
+                val reviewSnap = transaction.get(ref)
                 val userSnap = transaction.get(userRef)
-                val currentReviews = userSnap.getLong("reviewCount") ?: 1
-                transaction.update(userRef, "reviewCount", maxOf(0, currentReviews - 1))
+                if (reviewSnap.exists()) {
+                    if (reviewSnap.getString("authorUid") != uid) {
+                        throw IllegalStateException("You can only delete your own reviews.")
+                    }
+                    transaction.delete(ref)
+                    val currentReviews = userSnap.getLong("reviewCount") ?: 1
+                    transaction.update(userRef, "reviewCount", maxOf(0, currentReviews - 1))
+                }
+                transaction.delete(userReviewRef)
             }.await()
 
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     suspend fun likeReview(reviewId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
-        try {
+        setReviewLike(reviewId, like = true)
+    }
+
+    suspend fun unlikeReview(reviewId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        setReviewLike(reviewId, like = false)
+    }
+
+    private suspend fun setReviewLike(reviewId: String, like: Boolean): Result<Unit> {
+        val uid = currentUid ?: return Result.failure(Exception("Not authenticated"))
+        return try {
             val ref = firestore.collection("reviews").document(reviewId)
-            val snap = ref.get().await()
-            val authorUid = snap.getString("authorUid").orEmpty()
-
-            if (authorUid.isNotBlank() && !canViewUserContent(authorUid, uid)) {
-                return@withContext Result.failure(Exception("You do not have permission to view or interact with this review."))
-            }
-
             val likeRef = ref.collection("likes").document(uid)
+            var authorUid = ""
+            var changed = false
             firestore.runTransaction { transaction ->
-                val likeSnap = transaction.get(likeRef)
+                // All reads before writes. A like needs read access to the review (enforced by rules).
                 val reviewSnap = transaction.get(ref)
+                val likeSnap = transaction.get(likeRef)
+                if (!reviewSnap.exists()) throw IllegalStateException("This review is no longer available.")
+                authorUid = reviewSnap.getString("authorUid").orEmpty()
                 val currentLikes = reviewSnap.getLong("likeCount") ?: 0
-                if (!likeSnap.exists()) {
+                changed = false
+                if (like && !likeSnap.exists()) {
                     transaction.set(likeRef, mapOf("uid" to uid, "createdAt" to System.currentTimeMillis()))
                     transaction.update(ref, "likeCount", currentLikes + 1)
+                    changed = true
+                } else if (!like && likeSnap.exists()) {
+                    transaction.delete(likeRef)
+                    transaction.update(ref, "likeCount", maxOf(0, currentLikes - 1))
+                    changed = true
                 }
             }.await()
+
+            if (like && changed && authorUid.isNotBlank() && authorUid != uid) {
+                sendNotification(authorUid, NOTIF_REVIEW_LIKE, actorDisplayName(), reviewId)
+            }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1042,6 +1191,8 @@ class SocialRepository(
                 .get()
                 .await()
             Result.success(snap.toObjects(SocialNotification::class.java))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1054,6 +1205,8 @@ class SocialRepository(
                 .collection("notifications").document(notificationId)
                 .update("isRead", true).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1072,13 +1225,273 @@ class SocialRepository(
                 relatedId = relatedId
             )
             notifRef.set(notif).await()
-        } catch (_: Exception) {}
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Notification '$type' to $recipientUid was not saved.", e)
+        }
     }
 
+    // ---- INTERNAL HELPERS ----
+
+    private fun actorDisplayName(): String =
+        auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "A traveler"
+
+    /** Mirrors the account visibility onto the author's own reviews (PUBLIC or PRIVATE). */
+    private fun reviewVisibilityFor(accountVisibility: String): String =
+        ReviewVisibility.expectedFor(accountVisibility)
+
+    /**
+     * Repairs review visibility left inconsistent by an interrupted privacy change.
+     * Idempotent: it only writes reviews whose stored value differs from the account's.
+     * Throttled per user (unless [force]) so app open and profile open do not repeat it.
+     * A failed run is not recorded, so the next open retries it. Temporary network errors
+     * are retried in place.
+     * Note: until a repair runs, a review that is still PUBLIC while its account is PRIVATE
+     * can be read by others (rules cannot join the account inside list queries).
+     */
+    suspend fun repairOwnReviewVisibility(force: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        val uid = currentUid ?: return@withContext Result.success(Unit)
+        val last = lastRepairAt[uid]
+        if (!force && last != null && System.currentTimeMillis() - last < REPAIR_MIN_INTERVAL_MS) {
+            return@withContext Result.success(Unit)
+        }
+        try {
+            withTransientRetry {
+                // A missing profile is treated as PRIVATE: the safe direction.
+                val visibility = firestore.collection("users").document(uid).get().await()
+                    .getString("visibility") ?: ProfileVisibility.PRIVATE
+                syncOwnReviewVisibility(uid, visibility)
+            }
+            lastRepairAt[uid] = System.currentTimeMillis()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastRepairAt.remove(uid)
+            logW("Review visibility repair failed; will retry on next open.", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Brings every review of [uid] (global copy and myReviews copy) in line with the account
+     * visibility, in batches. Returns the author's reviews with the synced visibility.
+     */
+    private suspend fun syncOwnReviewVisibility(uid: String, accountVisibility: String): List<DestinationReview> {
+        val expected = reviewVisibilityFor(accountVisibility)
+        val globalDocs = firestore.collection("reviews").whereEqualTo("authorUid", uid).get().await().documents
+        val myDocs = firestore.collection("users").document(uid).collection("myReviews").get().await().documents
+
+        val writes = mutableListOf<(WriteBatch) -> Unit>()
+        globalDocs.filter { it.getString("authorVisibility") != expected }.forEach { doc ->
+            writes += { batch -> batch.update(doc.reference, "authorVisibility", expected) }
+        }
+        myDocs.filter { it.getString("authorVisibility") != expected }.forEach { doc ->
+            writes += { batch -> batch.set(doc.reference, mapOf("authorVisibility" to expected), SetOptions.merge()) }
+        }
+        writes.chunked(MAX_BATCH_OPS).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { write -> write(batch) }
+            batch.commit().await()
+        }
+
+        val fromGlobal = globalDocs.mapNotNull { doc ->
+            doc.toObject(DestinationReview::class.java)?.copy(reviewId = doc.id, authorVisibility = expected)
+        }
+        val globalIds = fromGlobal.map { it.reviewId }.toSet()
+        val copiesOnly = myDocs.filter { it.id !in globalIds }.mapNotNull { doc ->
+            doc.toObject(DestinationReview::class.java)?.copy(reviewId = doc.id, authorVisibility = expected)
+        }
+        return (fromGlobal + copiesOnly).distinctBy { it.reviewId }
+    }
+
+    /**
+     * Applies an account visibility change without a window where a private account has
+     * PUBLIC reviews: going PRIVATE mirrors the reviews first, going PUBLIC writes the account
+     * first (the rules only accept PUBLIC reviews while the account is PUBLIC).
+     * A failure part-way leaves reviews PRIVATE, never publicly visible.
+     */
+    private suspend fun writeAccountVisibility(uid: String, visibility: String, write: suspend () -> Unit) {
+        if (visibility == ProfileVisibility.PUBLIC) {
+            write()
+            syncOwnReviewVisibility(uid, visibility)
+        } else {
+            syncOwnReviewVisibility(uid, visibility)
+            write()
+        }
+    }
+
+    /** Refreshes the search index entry and the author's review visibility after an own-profile write. */
+    private suspend fun refreshOwnPublicState(uid: String) {
+        val profile = getProfile(uid).getOrNull() ?: return
+        syncSearchIndex(profile)
+        syncOwnReviewVisibility(uid, profile.visibility)
+    }
+
+    /** True when [uid]'s friends list contains the signed-in user (rules allow this read only for friends). */
+    private suspend fun isFriendOf(uid: String): Boolean {
+        val me = currentUid ?: return false
+        return readOrNull(firestore.collection("users").document(uid).collection("friends").document(me))
+            ?.exists() == true
+    }
+
+    private suspend fun isBlockedBy(otherUid: String, me: String?): Boolean {
+        if (me == null) return false
+        return readOrNull(
+            firestore.collection("users").document(otherUid).collection("blockedUsers").document(me)
+        )?.exists() == true
+    }
+
+    /** UIDs the signed-in user has blocked. Empty if the read fails. */
+    private suspend fun blockedIds(me: String?): Set<String> {
+        if (me == null) return emptySet()
+        return try {
+            firestore.collection("users").document(me).collection("blockedUsers")
+                .limit(500).get().await()
+                .documents.map { it.getString("blockedUid") ?: it.id }.toSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Could not read blocked users.", e)
+            emptySet()
+        }
+    }
+
+    private suspend fun getFriendUids(uid: String): List<String> =
+        firestore.collection("users").document(uid).collection("friends")
+            .limit(MAX_FRIENDS.toLong())
+            .get().await()
+            .documents.mapNotNull { it.getString("friendUid") ?: it.id }
+
+    /**
+     * Recent posts by friends (and optionally the signed-in user), one query per author so each
+     * query matches the rules. A failing author is logged and skipped, not fatal for the feed.
+     */
+    private suspend fun friendActivityPosts(me: String, includeSelf: Boolean): List<SocialPost> = coroutineScope {
+        val friends = getFriendUids(me).take(MAX_FEED_AUTHORS)
+        val authors = if (includeSelf) friends + me else friends
+        authors.map { author ->
+            async {
+                try {
+                    val base = firestore.collection("posts").whereEqualTo("authorUid", author)
+                    val query = if (author == me) base
+                    else base.whereIn("visibility", listOf(POST_PUBLIC, POST_FRIENDS))
+                    query.orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(FEED_PER_AUTHOR)
+                        .get().await().toPosts()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logW("Feed query failed for author $author.", e)
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
+    /** Document read that treats denied or failed reads as "no document". Cancellation still propagates. */
+    private suspend fun readOrNull(ref: DocumentReference): DocumentSnapshot? = try {
+        ref.get().await()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Public search entry for a user, or null if there is none. */
+    private suspend fun searchEntry(uid: String): UserProfile? =
+        readOrNull(firestore.collection("searchIndex").document(uid))
+            ?.takeIf { it.exists() }
+            ?.toIndexProfile()
+
+    private fun DocumentSnapshot.toIndexProfile(): UserProfile = UserProfile(
+        uid = id,
+        displayName = getString("displayName").orEmpty(),
+        username = getString("username").orEmpty(),
+        avatarEmoji = getString("avatarEmoji").orEmpty().ifBlank { "🌍" },
+        // The index does not carry visibility. Do not use this value for privacy decisions.
+        visibility = ProfileVisibility.PRIVATE
+    )
+
+    // One malformed document is skipped and logged instead of failing the whole list.
+    // Legacy reviews without recommendations deserialize to the empty default.
+    private fun QuerySnapshot.toReviews(): List<DestinationReview> =
+        documents.mapNotNull { doc ->
+            try {
+                doc.toObject(DestinationReview::class.java)?.copy(reviewId = doc.id)
+            } catch (e: RuntimeException) {
+                logW("Skipping unreadable review ${doc.id}.", e)
+                null
+            }
+        }
+
+    private fun QuerySnapshot.toPosts(): List<SocialPost> =
+        documents.mapNotNull { doc ->
+            try {
+                doc.toObject(SocialPost::class.java)?.copy(postId = doc.id)
+            } catch (e: RuntimeException) {
+                logW("Skipping unreadable post ${doc.id}.", e)
+                null
+            }
+        }
+
     companion object {
+        private const val TAG = "SocialRepository"
+        private const val REPAIR_MIN_INTERVAL_MS = 5 * 60_000L
+        private val lastRepairAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private const val MAX_TRANSIENT_ATTEMPTS = 3
+        private const val RETRY_BASE_DELAY_MS = 500L
+        private const val MAX_BATCH_OPS = 400
+        private const val MAX_FRIENDS = 200
+        private const val MAX_FEED_AUTHORS = 50
+        private const val FEED_PER_AUTHOR = 10L
+        private const val FEED_LIMIT = 50L
+        private const val SEARCH_LIMIT = 20L
+        private const val WHERE_IN_LIMIT = 10
+        private const val POST_PUBLIC = "PUBLIC"
+        private const val POST_FRIENDS = "FRIENDS"
+        private const val NOTIF_FRIEND_REQUEST = "FRIEND_REQUEST"
+        private const val NOTIF_FRIEND_ACCEPT = "FRIEND_ACCEPT"
+        private const val NOTIF_POST_LIKE = "POST_LIKE"
+        private const val NOTIF_POST_COMMENT = "POST_COMMENT"
+        private const val NOTIF_REVIEW_LIKE = "REVIEW_LIKE"
+        private val ALLOWED_VISIBILITIES = setOf(ProfileVisibility.PUBLIC, ProfileVisibility.FRIENDS, ProfileVisibility.PRIVATE)
         private val USERNAME_REGEX = Regex("^[a-zA-Z0-9_]{3,20}$")
 
         fun isValidUsername(username: String): Boolean = USERNAME_REGEX.matches(username.trim())
+
+        /** Decided by code name so unit tests need no Android-backed enum. */
+        internal fun isTransientCode(codeName: String): Boolean =
+            codeName == "UNAVAILABLE" || codeName == "DEADLINE_EXCEEDED" || codeName == "ABORTED"
+
+        internal fun isTransient(e: Throwable): Boolean = when (e) {
+            is FirebaseFirestoreException -> isTransientCode(e.code.name)
+            is IOException -> true
+            else -> false
+        }
+
+        private fun isPermissionDenied(e: Throwable): Boolean =
+            e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+
+    private suspend fun <T> withTransientRetry(block: suspend () -> T): T {
+        var attempt = 1
+        while (true) {
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt >= MAX_TRANSIENT_ATTEMPTS || !isTransient(e)) throw e
+                delay(RETRY_BASE_DELAY_MS * attempt)
+                attempt++
+            }
+        }
+    }
+
+    private fun logW(msg: String, e: Throwable) {
+        try { Log.w(TAG, msg, e) } catch (_: Throwable) { println("[$TAG] W: $msg") }
     }
 }
 
