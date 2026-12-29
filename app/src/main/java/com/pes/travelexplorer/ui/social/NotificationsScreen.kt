@@ -140,7 +140,7 @@ private fun NotificationRow(item: NotificationItem, onClick: () -> Unit, onDelet
                 NotificationType.FRIEND_REQUEST -> Icons.Default.PersonAdd
                 NotificationType.FRIEND_ACCEPT -> Icons.Default.People
                 NotificationType.POST_LIKE -> Icons.Default.Favorite
-                NotificationType.POST_COMMENT -> Icons.Default.ChatBubbleOutline
+                in NotificationType.COMMENTS -> Icons.Default.ChatBubbleOutline
                 NotificationType.REVIEW_LIKE -> Icons.Default.Star
                 else -> Icons.Default.Notifications
             }

@@ -38,9 +38,15 @@ class NotificationRulesTest {
     @Test
     fun everyTypeHasItsOwnMessage() {
         assertEquals("Bob liked your review.", notificationMessage(n("x", NotificationType.REVIEW_LIKE)))
-        val messages = listOf("FRIEND_REQUEST", "FRIEND_ACCEPT", "POST_LIKE", "POST_COMMENT", "REVIEW_LIKE")
+        val messages = listOf("FRIEND_REQUEST", "FRIEND_ACCEPT", "POST_LIKE", "POST_COMMENT", "POST_REPLY", "REVIEW_LIKE", "REVIEW_COMMENT", "REVIEW_REPLY")
             .map { notificationMessage(n("x", it)) }
-        assertEquals(5, messages.toSet().size)
+        assertEquals(8, messages.toSet().size)
+    }
+
+    @Test
+    fun severalRepliesByOnePersonStaySeparate() {
+        val items = groupNotifications(NotificationType.COMMENTS.flatMap { listOf(n("${it}_1", it), n("${it}_2", it)) })
+        assertEquals(8, items.size)
     }
 
     @Test
@@ -53,6 +59,9 @@ class NotificationRulesTest {
             "review/uid_tourist_overview_New%20Delhi",
             notificationRoute(n("x", "REVIEW_LIKE", related = "uid_tourist_overview_New Delhi"))
         )
+        assertEquals("post_detail/p1", notificationRoute(n("x", "POST_REPLY")))
+        assertEquals("review/r1", notificationRoute(n("x", "REVIEW_COMMENT", related = "r1")))
+        assertEquals("review/r1", notificationRoute(n("x", "REVIEW_REPLY", related = "r1")))
         assertNull(notificationRoute(n("x", "REVIEW_LIKE", related = "")))
         assertNull(notificationRoute(n("x", "SOMETHING_ELSE")))
     }
@@ -60,7 +69,7 @@ class NotificationRulesTest {
     @Test
     fun idsAreTheSameForTheSameAction() {
         assertEquals(NotificationIds.postLike("bob", "p1"), NotificationIds.postLike("bob", "p1"))
-        assertEquals("POST_COMMENT_c9", NotificationIds.postComment("c9"))
+        assertEquals("POST_COMMENT_c9", NotificationIds.comment(NotificationType.POST_COMMENT, "c9"))
         assertEquals("FRIEND_REQUEST_bob_5", NotificationIds.friendRequest("bob", 5))
     }
 }

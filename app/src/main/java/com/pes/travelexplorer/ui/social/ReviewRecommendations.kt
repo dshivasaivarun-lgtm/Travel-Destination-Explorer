@@ -73,9 +73,9 @@ fun ReviewRecommendationsDisplay(recs: ReviewRecommendations) {
 
 /** Collapsed-by-default recommendations block inside one review card. Renders nothing if empty. */
 @Composable
-fun ReviewRecommendationsBlock(recs: ReviewRecommendations) {
+fun ReviewRecommendationsBlock(recs: ReviewRecommendations, startExpanded: Boolean = false) {
     if (!recs.hasAny) return
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(startExpanded) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
             Text(

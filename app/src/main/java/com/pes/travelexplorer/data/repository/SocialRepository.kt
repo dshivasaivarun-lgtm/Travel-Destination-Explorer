@@ -45,8 +45,8 @@ import java.io.IOException
 class SocialRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
-) : NotificationSource {
-    val currentUid: String?
+) : NotificationSource, FeedSource, CommentSource {
+    override val currentUid: String?
         get() = try { auth.currentUser?.uid } catch (_: Exception) { null }
 
     // ---- SEARCH INDEX ----
@@ -490,16 +490,20 @@ class SocialRepository(
         }
     }
 
-    suspend fun getPostComments(postId: String): Result<List<PostComment>> = withContext(Dispatchers.IO) {
+    private fun commented(on: CommentsOn, itemId: String) = firestore.collection(on.collection).document(itemId)
+
+    override suspend fun getComments(on: CommentsOn, itemId: String, since: Long): Result<List<PostComment>> = withContext(Dispatchers.IO) {
         try {
-            val snapshot = firestore.collection("posts").document(postId)
+            val snapshot = commented(on, itemId)
                 .collection("comments")
                 .orderBy("createdAt", Query.Direction.ASCENDING)
-                .limit(100)
+                .startAt(since)
+                .limit(COMMENT_LIMIT)
                 .get()
                 .await()
             if (snapshot.isEmpty) requireServer()
-            Result.success(snapshot.toObjects(PostComment::class.java))
+            val blocked = blockedIds(currentUid)
+            Result.success(snapshot.toObjects(PostComment::class.java).filter { it.authorUid !in blocked })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -507,16 +511,16 @@ class SocialRepository(
         }
     }
 
-    /** Deletes the signed-in user's own comment and lowers the post's count with it. */
-    suspend fun deleteComment(postId: String, commentId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    /** Deletes the signed-in user's own comment or reply and lowers the item's count with it. */
+    override suspend fun deleteComment(on: CommentsOn, itemId: String, commentId: String): Result<Unit> = withContext(Dispatchers.IO) {
         currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         try {
-            val postRef = firestore.collection("posts").document(postId)
-            val commentRef = postRef.collection("comments").document(commentId)
+            val itemRef = commented(on, itemId)
+            val commentRef = itemRef.collection("comments").document(commentId)
             firestore.runTransaction { transaction ->
-                val count = transaction.get(postRef).getLong("commentCount") ?: 0
+                val count = transaction.get(itemRef).getLong("commentCount") ?: 0
                 transaction.delete(commentRef)
-                transaction.update(postRef, mapOf("commentCount" to maxOf(0, count - 1), "lastDeletedCommentId" to commentId))
+                transaction.update(itemRef, mapOf("commentCount" to maxOf(0, count - 1), "lastDeletedCommentId" to commentId))
                 Unit
             }.await()
             Result.success(Unit)
@@ -528,13 +532,13 @@ class SocialRepository(
         }
     }
 
-    private fun commentLikes(postId: String, commentId: String) =
-        firestore.collection("posts").document(postId).collection("comments").document(commentId).collection("likes")
+    private fun commentLikes(on: CommentsOn, itemId: String, commentId: String) =
+        commented(on, itemId).collection("comments").document(commentId).collection("likes")
 
     /** How many people like a comment, and whether the signed-in user is one of them. */
-    suspend fun getCommentLikes(postId: String, commentId: String): Result<Pair<Int, Boolean>> = withContext(Dispatchers.IO) {
+    suspend fun getCommentLikes(on: CommentsOn, itemId: String, commentId: String): Result<Pair<Int, Boolean>> = withContext(Dispatchers.IO) {
         try {
-            val likes = commentLikes(postId, commentId)
+            val likes = commentLikes(on, itemId, commentId)
             val count = likes.count().get(AggregateSource.SERVER).await().count.toInt()
             val mine = currentUid?.let { likes.document(it).get().await().exists() } == true
             Result.success(count to mine)
@@ -545,10 +549,10 @@ class SocialRepository(
         }
     }
 
-    suspend fun setCommentLike(postId: String, commentId: String, like: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun setCommentLike(on: CommentsOn, itemId: String, commentId: String, like: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         try {
-            val ref = commentLikes(postId, commentId).document(uid)
+            val ref = commentLikes(on, itemId, commentId).document(uid)
             if (like) ref.set(mapOf("uid" to uid, "createdAt" to System.currentTimeMillis())).await()
             else ref.delete().await()
             Result.success(Unit)
@@ -560,38 +564,51 @@ class SocialRepository(
         }
     }
 
-    suspend fun addComment(postId: String, text: String): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun addComment(on: CommentsOn, itemId: String, text: String, replyTo: PostComment?): Result<String> = withContext(Dispatchers.IO) {
         val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         val trimmed = text.trim()
         if (trimmed.isBlank()) return@withContext Result.failure(Exception("Comment cannot be empty"))
 
         try {
-            val postRef = firestore.collection("posts").document(postId)
-            val commentRef = postRef.collection("comments").document()
+            val itemRef = commented(on, itemId)
+            val commentRef = itemRef.collection("comments").document()
             val authorProfile = getProfile(uid).getOrNull()
 
-            val comment = PostComment(
-                commentId = commentRef.id,
-                authorUid = uid,
-                authorName = authorProfile?.displayName ?: "Traveler",
-                authorUsername = authorProfile?.username ?: "",
-                authorAvatarEmoji = authorProfile?.safeAvatarEmoji() ?: "🌍",
-                text = trimmed,
-                createdAt = System.currentTimeMillis()
-            )
+            val comment = buildMap<String, Any> {
+                put("commentId", commentRef.id)
+                put("authorUid", uid)
+                put("authorName", authorProfile?.displayName ?: "Traveler")
+                put("authorUsername", authorProfile?.username ?: "")
+                put("authorAvatarEmoji", authorProfile?.safeAvatarEmoji() ?: "🌍")
+                put("text", trimmed)
+                put("createdAt", System.currentTimeMillis())
+                // Only replies carry these; the rules refuse them empty.
+                if (replyTo != null) {
+                    put("parentId", replyTo.parentId.ifBlank { replyTo.commentId })
+                    put("replyToId", replyTo.commentId)
+                }
+            }
 
-            var postAuthor = ""
+            var itemAuthor = ""
             firestore.runTransaction { transaction ->
                 // All reads before writes.
-                val postSnap = transaction.get(postRef)
-                postAuthor = postSnap.getString("authorUid").orEmpty()
-                val currentCount = postSnap.getLong("commentCount") ?: 0
+                val itemSnap = transaction.get(itemRef)
+                itemAuthor = itemSnap.getString("authorUid").orEmpty()
+                val currentCount = itemSnap.getLong("commentCount") ?: 0
                 transaction.set(commentRef, comment)
-                transaction.update(postRef, "commentCount", currentCount + 1)
+                transaction.update(itemRef, "commentCount", currentCount + 1)
             }.await()
 
-            if (postAuthor.isNotBlank() && postAuthor != uid) {
-                sendNotification(postAuthor, NotificationType.POST_COMMENT, postId, NotificationIds.postComment(commentRef.id))
+            // The person answered is told about the reply, and the item's author about any other comment.
+            val onPost = on == CommentsOn.Post
+            val answered = replyTo?.authorUid.orEmpty()
+            if (answered.isNotBlank() && answered != uid) {
+                val type = if (onPost) NotificationType.POST_REPLY else NotificationType.REVIEW_REPLY
+                sendNotification(answered, type, itemId, NotificationIds.comment(type, commentRef.id))
+            }
+            if (itemAuthor.isNotBlank() && itemAuthor != uid && itemAuthor != answered) {
+                val type = if (onPost) NotificationType.POST_COMMENT else NotificationType.REVIEW_COMMENT
+                sendNotification(itemAuthor, type, itemId, NotificationIds.comment(type, commentRef.id))
             }
             Result.success(commentRef.id)
         } catch (e: CancellationException) {
@@ -830,6 +847,7 @@ class SocialRepository(
                 batch.delete(firestore.collection("users").document(uid).collection("friends").document(otherUid))
                 batch.delete(firestore.collection("users").document(otherUid).collection("friends").document(uid))
             }.await()
+            relationshipChanges.incrementAndGet()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -959,6 +977,7 @@ class SocialRepository(
             firestore.collection("users").document(uid)
                 .collection("blockedUsers").document(otherUid)
                 .set(mapOf("blockedUid" to otherUid, "createdAt" to System.currentTimeMillis())).await()
+            relationshipChanges.incrementAndGet()
 
             firestore.runBatch { batch ->
                 batch.delete(firestore.collection("users").document(uid).collection("friends").document(otherUid))
@@ -1065,31 +1084,135 @@ class SocialRepository(
         }
     }
 
-    /** Community feed: PUBLIC posts plus the signed-in user's and friends' visible posts. */
-    suspend fun getPostsFeed(): Result<List<SocialPost>> = withContext(Dispatchers.IO) {
+    // ---- FEED ----
+
+    /** Everyone: public posts, friends' posts and own posts. Friends: posts shared with friends only. */
+    override suspend fun openPosts(scope: FeedScope): Result<FeedPager<SocialPost>> = feedCall { me ->
+        val posts = firestore.collection("posts")
+        val own = posts.whereEqualTo("authorUid", me)
+        val shared = { authors: List<String> ->
+            posts.whereIn("authorUid", authors).whereEqualTo("visibility", POST_FRIENDS)
+        }
+        val streams = when (scope) {
+            FeedScope.Everyone -> friendStreams(me, shared, { it.postId }, { it.createdAt }) { it.toPosts() } +
+                feedStream(posts.whereEqualTo("visibility", POST_PUBLIC)) { it.toPosts() } +
+                feedStream(own) { it.toPosts() }
+            FeedScope.Friends -> friendStreams(me, shared, { it.postId }, { it.createdAt }) { it.toPosts() } +
+                feedStream(own.whereEqualTo("visibility", POST_FRIENDS)) { it.toPosts() }
+            FeedScope.Mine -> listOf(feedStream(own) { it.toPosts() })
+        }
+        FeedPager(streams, { it.postId }, { it.createdAt }, hidingBlocked(me) { it.authorUid })
+    }
+
+    /** Everyone: public reviews, friends' reviews and own reviews. */
+    override suspend fun openReviews(scope: FeedScope): Result<FeedPager<DestinationReview>> = feedCall { me ->
+        val reviews = firestore.collection("reviews")
+        val own = feedStream(reviews.whereEqualTo("authorUid", me)) { it.toReviews() }
+        val byFriends = { authors: List<String> -> reviews.whereIn("authorUid", authors) as Query }
+        val streams = when (scope) {
+            FeedScope.Everyone -> friendStreams(me, byFriends, { it.reviewId }, { it.createdAt }) { it.toReviews() } +
+                feedStream(reviews.whereEqualTo("authorVisibility", ProfileVisibility.PUBLIC)) { it.toReviews() } +
+                own
+            FeedScope.Friends -> friendStreams(me, byFriends, { it.reviewId }, { it.createdAt }) { it.toReviews() }
+            FeedScope.Mine -> listOf(own)
+        }
+        FeedPager(streams, { it.reviewId }, { it.createdAt }, hidingBlocked(me) { it.authorUid })
+    }
+
+    override val relationships: Int get() = relationshipChanges.get()
+
+    override suspend fun currentPost(id: String): Result<SocialPost?> = getPost(id).orNullIfRefused()
+
+    override suspend fun currentReview(id: String): Result<DestinationReview?> = getReview(id).orNullIfRefused()
+
+    private fun <T> Result<T?>.orNullIfRefused(): Result<T?> =
+        if (exceptionOrNull()?.let(::isPermissionDenied) == true) Result.success(null) else this
+
+    private suspend fun <T> feedCall(open: suspend (me: String) -> T): Result<T> = withContext(Dispatchers.IO) {
+        val me = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
         try {
-            val me = currentUid
-            val publicPosts = firestore.collection("posts")
-                .whereEqualTo("visibility", POST_PUBLIC)
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(30)
-                .get()
-                .await()
-                .toPosts()
-            val friendPosts = if (me != null) friendActivityPosts(me, includeSelf = true) else emptyList()
-            val blocked = blockedIds(me)
-            if (publicPosts.isEmpty() && friendPosts.isEmpty()) requireServer()
-            Result.success(
-                (publicPosts + friendPosts)
-                    .filter { it.authorUid !in blocked }
-                    .distinctBy { it.postId }
-                    .sortedByDescending { it.createdAt }
-                    .take(FEED_LIMIT.toInt())
-            )
+            Result.success(open(me))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    /** [query] newest first, continuing after the last document of the previous chunk. */
+    private fun <T> feedStream(query: Query, read: (QuerySnapshot) -> List<T>): FeedStream<T> {
+        val newestFirst = query.orderBy("createdAt", Query.Direction.DESCENDING)
+        var last: DocumentSnapshot? = null
+        return FeedStream { limit ->
+            val page = newestFirst.limit(limit.toLong()).let { q -> last?.let { q.startAfter(it) } ?: q }
+            val (snapshot, items) = withContext(Dispatchers.IO) {
+                withTransientRetry { page.get().await() }.let { it to read(it) }
+            }
+            // Moved on only here, where nothing can be cancelled any more, so no document is skipped.
+            snapshot.documents.lastOrNull()?.let { last = it }
+            FeedChunk(items, end = snapshot.size() < limit, offline = snapshot.metadata.isFromCache)
+        }
+    }
+
+    /**
+     * Friends' content, several authors per query. The rules refuse a whole query when one author
+     * no longer counts the user as a friend, so a refused group is then asked author by author.
+     */
+    private suspend fun <T> friendStreams(
+        me: String,
+        query: (List<String>) -> Query,
+        id: (T) -> String,
+        time: (T) -> Long,
+        read: (QuerySnapshot) -> List<T>
+    ): List<FeedStream<T>> = getFriendUids(me).chunked(WHERE_IN_LIMIT).map { group ->
+        refusalTolerant(feedStream(query(group), read)) {
+            FeedPager(
+                group.map { author -> refusalTolerant(feedStream(query(listOf(author)), read)) { null } },
+                id, time
+            )
+        }
+    }
+
+    /** [stream], replaced by [instead] (or by nothing) once the rules refuse it. */
+    private fun <T> refusalTolerant(stream: FeedStream<T>, instead: () -> FeedPager<T>?): FeedStream<T> {
+        var refused = false
+        var fallback: FeedPager<T>? = null
+        return FeedStream { limit ->
+            if (!refused) {
+                try {
+                    return@FeedStream stream.next(limit)
+                } catch (e: FirebaseFirestoreException) {
+                    if (!isPermissionDenied(e)) throw e
+                    logW("A feed query was refused.", e)
+                    refused = true
+                    fallback = instead()
+                }
+            }
+            val page = fallback?.next(limit) ?: return@FeedStream FeedChunk(emptyList(), end = true)
+            FeedChunk(page.items, end = !page.hasMore, offline = page.offline)
+        }
+    }
+
+    /**
+     * Hides people the user blocked and people who blocked the user. The rules cannot check
+     * blocking inside a list query (see canReadReview), so this happens after reading.
+     */
+    private suspend fun <T> hidingBlocked(me: String, author: (T) -> String): suspend (List<T>) -> List<T> {
+        // Not blockedIds(): if the list cannot be read, the feed must fail rather than show them.
+        val blocked = firestore.collection("users").document(me).collection("blockedUsers")
+            .limit(500).get().await().documents.map { it.getString("blockedUid") ?: it.id }.toSet()
+        val blockedBy = mutableMapOf<String, Boolean>()
+        return { items ->
+            withContext(Dispatchers.IO) {
+                coroutineScope {
+                    items.map(author).distinct()
+                        .filter { it.isNotBlank() && it != me && it !in blocked && it !in blockedBy }
+                        .map { uid -> async { uid to isBlockedBy(uid, me) } }
+                        .awaitAll()
+                        .forEach { (uid, value) -> blockedBy[uid] = value }
+                }
+            }
+            items.filter { author(it) !in blocked && blockedBy[author(it)] != true }
         }
     }
 
@@ -1144,7 +1267,8 @@ class SocialRepository(
                 recommendations = recs,
                 createdAt = now,
                 updatedAt = now,
-                likeCount = 0
+                likeCount = 0,
+                commentCount = 0
             )
 
             firestore.runTransaction { transaction ->
@@ -1284,6 +1408,19 @@ class SocialRepository(
                 sendNotification(authorUid, NotificationType.REVIEW_LIKE, reviewId, NotificationIds.reviewLike(uid, reviewId))
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun isReviewLiked(reviewId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        try {
+            val like = firestore.collection("reviews").document(reviewId)
+                .collection("likes").document(uid).get().await()
+            Result.success(like.exists())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1637,6 +1774,7 @@ class SocialRepository(
         private const val UNREAD_LIMIT = 100L
         private const val REPAIR_MIN_INTERVAL_MS = 5 * 60_000L
         private val lastRepairAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private val relationshipChanges = java.util.concurrent.atomic.AtomicInteger()
         private const val MAX_TRANSIENT_ATTEMPTS = 3
         private const val RETRY_BASE_DELAY_MS = 500L
         private const val MAX_BATCH_OPS = 400
@@ -1645,6 +1783,7 @@ class SocialRepository(
         private const val FEED_PER_AUTHOR = 10L
         private const val FEED_LIMIT = 50L
         private const val SEARCH_LIMIT = 20L
+        private const val COMMENT_LIMIT = 200L
         private const val WHERE_IN_LIMIT = 10
         private const val POST_PUBLIC = "PUBLIC"
         private const val POST_FRIENDS = "FRIENDS"

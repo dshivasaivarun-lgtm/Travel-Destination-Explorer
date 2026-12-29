@@ -36,7 +36,8 @@ fun CityScreen(
     stateName: String,
     viewModel: CityViewModel = viewModel(),
     onTouristPlacesClick: (String, Double, Double) -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onOpenReview: (reviewId: String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -55,7 +56,8 @@ fun CityScreen(
                 destinationId = "city_overview_${countryCode}_$admin1Id",
                 destinationName = "Cities in $stateName",
                 countryCode = countryCode,
-                destinationType = "CITY"
+                destinationType = "CITY",
+                onOpenReview = onOpenReview
             )
         }
         val contentModifier = Modifier

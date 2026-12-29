@@ -97,13 +97,57 @@ service cloud.firestore {
 
     // A comment count may fall by one only when the caller deletes their own comment,
     // named in lastDeletedCommentId, in the same transaction.
-    function commentCounterDecremented(postId) {
-      let comment = /databases/$(database)/documents/posts/$(postId)/comments/$(request.resource.data.lastDeletedCommentId);
+    // [parent] is 'posts' or 'reviews'.
+    function commentCounterDecremented(parent, parentId) {
+      let comment = /databases/$(database)/documents/$(parent)/$(parentId)/comments/$(request.resource.data.lastDeletedCommentId);
       let count = resource.data.get('commentCount', 0);
       return request.resource.data.commentCount == (count > 0 ? count - 1 : 0) &&
         exists(comment) &&
         !existsAfter(comment) &&
         get(comment).data.authorUid == request.auth.uid;
+    }
+
+    // -----------------------------------------------------
+    // Comments and replies, the same for posts and reviews. A reply is a comment that also
+    // names the comment it answers (replyToId) and the first comment of that thread
+    // (parentId). Someone blocked, in either direction, cannot be answered.
+    // -----------------------------------------------------
+
+    function validNewComment(data, commentId) {
+      return data.commentId == commentId &&
+        data.authorUid == request.auth.uid &&
+        data.keys().hasOnly([
+          'commentId',
+          'authorUid',
+          'authorName',
+          'authorUsername',
+          'authorAvatarEmoji',
+          'text',
+          'createdAt',
+          'parentId',
+          'replyToId'
+        ]) &&
+        data.keys().hasAll([
+          'commentId',
+          'authorUid',
+          'text',
+          'createdAt'
+        ]) &&
+        data.text is string &&
+        data.text.size() >= 1 &&
+        data.createdAt is int;
+    }
+
+    function answersReadableComment(parent, itemId, data) {
+      let answered = get(/databases/$(database)/documents/$(parent)/$(itemId)/comments/$(data.replyToId)).data;
+      return data.parentId == answered.get('parentId', data.replyToId) &&
+        isNotBlocked(answered.authorUid);
+    }
+
+    function validReply(parent, itemId, data) {
+      return !data.keys().hasAny(['parentId', 'replyToId']) ||
+        (data.keys().hasAll(['parentId', 'replyToId']) &&
+          answersReadableComment(parent, itemId, data));
     }
 
     // -----------------------------------------------------
@@ -126,6 +170,23 @@ service cloud.firestore {
           get(/databases/$(database)/documents/posts/$(data.relatedId)/comments/$(notifId.split('_')[2])).data.authorUid
             == data.actorUid)
       );
+    }
+
+    // The recipient wrote the review the actor commented on.
+    function reviewCommentNotificationValid(data, recipientUid, notifId) {
+      return notifId.matches('REVIEW_COMMENT_[A-Za-z0-9]+') &&
+        get(/databases/$(database)/documents/reviews/$(data.relatedId)).data.authorUid == recipientUid &&
+        get(/databases/$(database)/documents/reviews/$(data.relatedId)/comments/$(notifId.split('_')[2])).data.authorUid
+          == data.actorUid;
+    }
+
+    // The recipient wrote the comment the actor's reply answers.
+    function replyNotificationValid(parent, data, recipientUid, notifId) {
+      let reply = get(/databases/$(database)/documents/$(parent)/$(data.relatedId)/comments/$(notifId.split('_')[2])).data;
+      return notifId.matches(data.type + '_[A-Za-z0-9]+') &&
+        reply.authorUid == data.actorUid &&
+        get(/databases/$(database)/documents/$(parent)/$(data.relatedId)/comments/$(reply.replyToId)).data.authorUid
+          == recipientUid;
     }
 
     function reviewNotificationValid(data, recipientUid, notifId) {
@@ -157,9 +218,13 @@ service cloud.firestore {
         ? postNotificationValid(data, recipientUid, notifId)
         : data.type == 'REVIEW_LIKE'
           ? reviewNotificationValid(data, recipientUid, notifId)
-          : data.type == 'FRIEND_REQUEST'
-            ? friendRequestNotificationValid(data, recipientUid, notifId)
-            : data.type == 'FRIEND_ACCEPT' && friendAcceptNotificationValid(data, recipientUid, notifId);
+          : data.type == 'REVIEW_COMMENT'
+            ? reviewCommentNotificationValid(data, recipientUid, notifId)
+            : data.type in ['POST_REPLY', 'REVIEW_REPLY']
+              ? replyNotificationValid(data.type == 'POST_REPLY' ? 'posts' : 'reviews', data, recipientUid, notifId)
+              : data.type == 'FRIEND_REQUEST'
+                ? friendRequestNotificationValid(data, recipientUid, notifId)
+                : data.type == 'FRIEND_ACCEPT' && friendAcceptNotificationValid(data, recipientUid, notifId);
     }
 
     // The name shown in a notification must be the actor's own.
@@ -501,7 +566,10 @@ service cloud.firestore {
             'FRIEND_ACCEPT',
             'POST_LIKE',
             'POST_COMMENT',
-            'REVIEW_LIKE'
+            'POST_REPLY',
+            'REVIEW_LIKE',
+            'REVIEW_COMMENT',
+            'REVIEW_REPLY'
           ] &&
           request.resource.data.isRead == false &&
           request.resource.data.actorName == callerDisplayName() &&
@@ -598,7 +666,7 @@ service cloud.firestore {
             (
               request.resource.data.diff(resource.data).affectedKeys()
                 .hasOnly(['commentCount', 'lastDeletedCommentId']) &&
-              commentCounterDecremented(postId)
+              commentCounterDecremented('posts', postId)
             )
           )
         );
@@ -628,33 +696,18 @@ service cloud.firestore {
         // same transaction (getAfter), so comments and counters cannot diverge.
         allow create: if isAuthenticated() &&
           isEmailVerified() &&
-          request.resource.data.commentId == commentId &&
-          request.resource.data.authorUid == request.auth.uid &&
-          request.resource.data.keys().hasOnly([
-            'commentId',
-            'authorUid',
-            'authorName',
-            'authorUsername',
-            'authorAvatarEmoji',
-            'text',
-            'createdAt'
-          ]) &&
-          request.resource.data.keys().hasAll([
-            'commentId',
-            'authorUid',
-            'text',
-            'createdAt'
-          ]) &&
-          request.resource.data.text is string &&
-          request.resource.data.text.size() >= 1 &&
-          request.resource.data.createdAt is int &&
+          validNewComment(request.resource.data, commentId) &&
+          validReply('posts', postId, request.resource.data) &&
           canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
           isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid) &&
           getAfter(/databases/$(database)/documents/posts/$(postId)).data.get('commentCount', 0) ==
             get(/databases/$(database)/documents/posts/$(postId)).data.get('commentCount', 0) + 1;
 
-        allow update, delete: if
-          isDocOwner(resource.data.authorUid);
+        // An edit cannot move a comment to another thread.
+        allow update: if isDocOwner(resource.data.authorUid) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['parentId', 'replyToId']);
+
+        allow delete: if isDocOwner(resource.data.authorUid);
 
         // One document per person who likes the comment; the app counts them.
         match /likes/{likeUid} {
@@ -697,6 +750,7 @@ service cloud.firestore {
           'PRIVATE'
         ] &&
         request.resource.data.likeCount == 0 &&
+        request.resource.data.get('commentCount', 0) == 0 &&
         request.resource.data.rating is int &&
         request.resource.data.rating >= 1 &&
         request.resource.data.rating <= 5 &&
@@ -710,10 +764,9 @@ service cloud.firestore {
         reviewVisibilityAllowed(request.resource.data) &&
         validRecommendations(request.resource.data);
 
-      // Owners edit their review (including the visibility sync). Other readers
-      // may only change likeCount, which their like/unlike writes maintain.
-      // Owner edits (and the visibility repair) never touch likeCount.
-      // Other readers may change likeCount only with their own like document.
+      // Owners edit their review (including the visibility sync), but never the
+      // counters. Any reader may change likeCount only with their own like document,
+      // and commentCount only with their own comment.
       allow update: if (
           isDocOwner(resource.data.authorUid) &&
           request.resource.data.authorUid == resource.data.authorUid &&
@@ -722,6 +775,7 @@ service cloud.firestore {
             'PRIVATE'
           ] &&
           request.resource.data.get('likeCount', 0) == resource.data.get('likeCount', 0) &&
+          request.resource.data.get('commentCount', 0) == resource.data.get('commentCount', 0) &&
           request.resource.data.rating is int &&
           request.resource.data.rating >= 1 &&
           request.resource.data.rating <= 5 &&
@@ -733,10 +787,21 @@ service cloud.firestore {
           canReadReview(resource.data) &&
           isEmailVerified() &&
           isNotBlocked(resource.data.authorUid) &&
-          request.resource.data.diff(resource.data)
-            .affectedKeys()
-            .hasOnly(['likeCount']) &&
-          likeCounterValid(path('/databases/' + database + '/documents/reviews/' + reviewId + '/likes/' + request.auth.uid))
+          (
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']) &&
+              likeCounterValid(path('/databases/' + database + '/documents/reviews/' + reviewId + '/likes/' + request.auth.uid))
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']) &&
+              commentCounterIncremented()
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['commentCount', 'lastDeletedCommentId']) &&
+              commentCounterDecremented('reviews', reviewId)
+            )
+          )
         );
 
       allow delete: if isDocOwner(resource.data.authorUid);
@@ -752,6 +817,44 @@ service cloud.firestore {
           likeUid == request.auth.uid &&
           canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
           isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+      }
+
+
+      // Same rules as the comments on a post, for whoever may read the review.
+      match /comments/{commentId} {
+
+        allow read: if canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          validNewComment(request.resource.data, commentId) &&
+          validReply('reviews', reviewId, request.resource.data) &&
+          canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid) &&
+          getAfter(/databases/$(database)/documents/reviews/$(reviewId)).data.get('commentCount', 0) ==
+            get(/databases/$(database)/documents/reviews/$(reviewId)).data.get('commentCount', 0) + 1;
+
+        allow update: if false;
+
+        allow delete: if isDocOwner(resource.data.authorUid);
+
+        match /likes/{likeUid} {
+
+          allow read: if canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+
+          allow create: if isAuthenticated() &&
+            isEmailVerified() &&
+            likeUid == request.auth.uid &&
+            request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+            request.resource.data.uid == request.auth.uid &&
+            canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid) &&
+            isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)/comments/$(commentId)).data.authorUid);
+
+          allow delete: if isAuthenticated() && likeUid == request.auth.uid;
+        }
       }
     }
 

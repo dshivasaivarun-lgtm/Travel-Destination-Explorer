@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -53,6 +54,7 @@ fun DestinationReviewsSection(
     countryCode: String,
     destinationType: String = "COUNTRY",
     initialOpenReview: Boolean = false,
+    onOpenReview: (reviewId: String) -> Unit = {},
     onAddReview: (DestinationReview) -> Unit = {}
 ) {
     val repository = remember { SocialRepository() }
@@ -350,6 +352,15 @@ fun DestinationReviewsSection(
                                         )
                                     }
                                     Text("${rev.likeCount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    IconButton(onClick = { onOpenReview(rev.reviewId) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChatBubbleOutline,
+                                            contentDescription = "Comments",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(Dimens.IconSm)
+                                        )
+                                    }
+                                    Text("${rev.commentCount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

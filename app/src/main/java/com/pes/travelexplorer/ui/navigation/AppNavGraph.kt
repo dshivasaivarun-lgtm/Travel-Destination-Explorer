@@ -136,6 +136,10 @@ fun AppNavGraph() {
     )
     val exploreRoutes = listOf("country_details", "states", "cities", "region", "tourist_places", "map", "currency_converter")
 
+    val openReview = { reviewId: String ->
+        navController.navigate("review/" + URLEncoder.encode(reviewId, StandardCharsets.UTF_8.toString()).replace("+", "%20"))
+    }
+
     Scaffold(
         bottomBar = {
             if (showBottomBar) {
@@ -482,7 +486,8 @@ fun AppNavGraph() {
                         unreadNotifications = notificationsState.unread,
                         onOpenNotifications = { navController.navigate("notifications") },
                         onOpenProfile = { navController.navigate("profile") },
-                        onOpenPostDetail = { postId -> navController.navigate("post_detail/$postId") }
+                        onOpenPostDetail = { postId -> navController.navigate("post_detail/$postId") },
+                        onOpenReview = openReview
                     )
                 }
 
@@ -600,7 +605,7 @@ fun AppNavGraph() {
                     )
                 ) { backStackEntry ->
                     val countryCode = backStackEntry.arguments?.getString("countryCode") ?: "IND"
-                    val openReview = backStackEntry.arguments?.getBoolean("openReview") ?: false
+                    val startReview = backStackEntry.arguments?.getBoolean("openReview") ?: false
                     CountryDetailScreen(
                         countryCode = countryCode,
                         isSaved = CountryCatalog.canonicalCode(countryCode) in savedCodes,
@@ -611,7 +616,8 @@ fun AppNavGraph() {
                         onViewStatesClick = { alpha2 ->
                             navController.navigate("states/$alpha2")
                         },
-                        initialOpenReview = openReview
+                        initialOpenReview = startReview,
+                        onOpenReview = openReview
                     )
                 }
 
@@ -626,7 +632,8 @@ fun AppNavGraph() {
                             val encodedName = URLEncoder.encode(stateName, StandardCharsets.UTF_8.toString())
                             navController.navigate("cities/$countryCode/$admin1Id/$encodedName")
                         },
-                        onBackClick = { navController.popBackStack() }
+                        onBackClick = { navController.popBackStack() },
+                        onOpenReview = openReview
                     )
                 }
 
@@ -650,7 +657,8 @@ fun AppNavGraph() {
                         onTouristPlacesClick = { cityName, lat, lon ->
                             val encodedCity = URLEncoder.encode(cityName, StandardCharsets.UTF_8.toString())
                             navController.navigate("tourist_places/$encodedCity/$lat/$lon")
-                        }
+                        },
+                        onOpenReview = openReview
                     )
                 }
 
@@ -675,6 +683,7 @@ fun AppNavGraph() {
                         latitude = lat,
                         longitude = lon,
                         onBackClick = { navController.popBackStack() },
+                        onOpenReview = openReview,
                         onViewOnMapClick = { name, latitude, longitude, radius, query ->
                             val enc = URLEncoder.encode(name, StandardCharsets.UTF_8.toString())
                             val encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8.toString())

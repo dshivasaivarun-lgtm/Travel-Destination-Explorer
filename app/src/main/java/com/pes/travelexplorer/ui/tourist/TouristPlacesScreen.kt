@@ -42,7 +42,8 @@ fun TouristPlacesScreen(
     longitude: Double,
     viewModel: TouristPlacesViewModel = viewModel(),
     onViewOnMapClick: (String, Double, Double, Int, String) -> Unit = { _, _, _, _, _ -> },
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onOpenReview: (reviewId: String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -87,7 +88,8 @@ fun TouristPlacesScreen(
                 destinationId = "tourist_overview_$cityName",
                 destinationName = "Attractions in $cityName",
                 countryCode = "IN",
-                destinationType = "ATTRACTION"
+                destinationType = "ATTRACTION",
+                onOpenReview = onOpenReview
             )
         }
         Column(

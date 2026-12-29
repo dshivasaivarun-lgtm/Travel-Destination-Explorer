@@ -1,6 +1,9 @@
 package com.pes.travelexplorer.ui.social
 
-import com.pes.travelexplorer.ui.components.PostsLoadError
+import com.pes.travelexplorer.data.repository.FeedScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.pes.travelexplorer.data.model.matchesDestination
+import com.pes.travelexplorer.data.model.matches
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
@@ -10,7 +13,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import com.pes.travelexplorer.data.model.PostAudience
 import com.pes.travelexplorer.ui.components.ExploTopBar
-import com.pes.travelexplorer.ui.components.ExploSkeletonList
 import com.pes.travelexplorer.ui.components.ExploEmptyState
 import com.pes.travelexplorer.ui.components.ExploAvatar
 import com.pes.travelexplorer.ui.theme.Dimens
@@ -28,8 +30,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +48,7 @@ import com.pes.travelexplorer.ui.components.ExploSectionHeader
 @Composable
 fun CommunityScreen(
     viewModel: CommunityViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
+    feed: FeedViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     onOpenFindFriends: () -> Unit = {},
     onOpenFriends: () -> Unit = {},
     onOpenFriendRequests: () -> Unit = {},
@@ -56,16 +57,30 @@ fun CommunityScreen(
     unreadNotifications: Int = 0,
     onOpenNotifications: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    onOpenPostDetail: (String) -> Unit = {}
+    onOpenPostDetail: (String) -> Unit = {},
+    onOpenReview: (String) -> Unit = {}
 ) {
-    val posts by viewModel.posts.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
-    val loadFailed by viewModel.loadFailed.collectAsState()
-    LaunchedEffect(Unit) { viewModel.loadPosts() }
+    val posts by feed.posts.collectAsState()
+    val reviews by feed.reviews.collectAsState()
+    val uid by feed.uid.collectAsState()
+    val ready by feed.ready.collectAsState()
 
-    var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
-    val filters = listOf("Everyone", "Friends", "Mine")
+    // Saved, so the tab and its filters survive navigation, and each tab keeps its own.
+    var tab by rememberSaveable { mutableStateOf(FeedTab.Posts) }
+    val postFilters = rememberFeedFilters()
+    val reviewFilters = rememberFeedFilters()
+    // Kept here, so each tab stays where it was scrolled to.
+    val postScroll = rememberLazyListState()
+    val reviewScroll = rememberLazyListState()
+    val filters = if (tab == FeedTab.Posts) postFilters else reviewFilters
+
+    LaunchedEffect(Unit) {
+        viewModel.clearError()
+        feed.returned()
+    }
+    LaunchedEffect(tab, filters.scope, filters.sort) { feed.select(FeedSelection(tab, filters.scope, filters.sort)) }
 
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     // Null until the user picks; the composer then shows the preselected audience.
@@ -73,16 +88,6 @@ fun CommunityScreen(
     var content by rememberSaveable { mutableStateOf("") }
     var destination by rememberSaveable { mutableStateOf("") }
     var country by rememberSaveable { mutableStateOf("") }
-
-    val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-
-    val filteredPosts = remember(posts, selectedFilter, currentUid) {
-        when (selectedFilter) {
-            1 -> posts.filter { it.visibility == "FRIENDS" }
-            2 -> posts.filter { it.authorUid == currentUid }
-            else -> posts
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -110,23 +115,25 @@ fun CommunityScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showCreateDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Create Post")
+            // Reviews are written on the page of the place they are about.
+            if (tab == FeedTab.Posts) {
+                FloatingActionButton(
+                    onClick = { showCreateDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = "Create Post")
+                }
             }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = Dimens.SpaceSm, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            item {
+            FeedTabs(tab, onSelect = { tab = it })
+
+            val shortcuts: @Composable () -> Unit = {
                 ExploCard(modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(vertical = Dimens.SpaceSm)) {
                         val tile = Modifier.weight(1f)
@@ -138,59 +145,80 @@ fun CommunityScreen(
                     }
                 }
             }
+            val signedOut = ready && uid == null
 
-            item {
-                PrimaryTabRow(
-                    selectedTabIndex = selectedFilter,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    filters.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedFilter == index,
-                            onClick = { selectedFilter = index },
-                            text = { Text(title, fontWeight = FontWeight.SemiBold) }
+            when (tab) {
+                FeedTab.Posts -> FeedList(
+                    state = posts,
+                    shown = remember(posts.items, postFilters.query) {
+                        posts.items.filter { it.matchesDestination(postFilters.query) }
+                    },
+                    key = { it.postId },
+                    filters = postFilters,
+                    listState = postScroll,
+                    noun = "posts",
+                    signedOut = signedOut,
+                    onRefresh = {
+                        viewModel.clearError()
+                        feed.refresh()
+                    },
+                    onLoadMore = feed::loadMore,
+                    onOpenProfile = onOpenProfile,
+                    header = shortcuts,
+                    notice = error,
+                    empty = {
+                        val friendsOnly = postFilters.scope == FeedScope.Friends
+                        ExploEmptyState(
+                            icon = Icons.Default.Public,
+                            title = "No travel posts found in this view.",
+                            message = when (postFilters.scope) {
+                                FeedScope.Friends -> "Friends-only posts from your friends appear here."
+                                FeedScope.Mine -> "Share a story or tip from your travels."
+                                FeedScope.Everyone -> "Be the first to share a travel story."
+                            },
+                            actionLabel = if (friendsOnly) "Find People" else "Create post",
+                            onAction = if (friendsOnly) onOpenFindFriends else ({ showCreateDialog = true })
                         )
                     }
+                ) { post ->
+                    PostCard(post = post, onClick = {
+                        feed.opening(FeedTab.Posts, post.postId)
+                        onOpenPostDetail(post.postId)
+                    })
                 }
-            }
 
-            error?.let { message ->
-                item { SocialMessage(message, isError = true) }
-            }
-
-            // Posts already on screen stay below the message.
-            if (loadFailed) item { PostsLoadError(onRetry = viewModel::loadPosts) }
-
-            when {
-                loadFailed && filteredPosts.isEmpty() -> Unit
-                loading && posts.isEmpty() -> item {
-                    ExploSkeletonList(rows = 3, rowHeight = 128.dp, description = "Loading posts")
-                }
-                filteredPosts.isEmpty() -> item {
-                    ExploEmptyState(
-                        icon = Icons.Default.Public,
-                        title = "No travel posts found in this view.",
-                        message = when (selectedFilter) {
-                            1 -> "Friends-only posts from your friends appear here."
-                            2 -> "Share a story or tip from your travels."
-                            else -> "Be the first to share a travel story."
-                        },
-                        actionLabel = if (selectedFilter == 1) "Find People" else "Create post",
-                        onAction = if (selectedFilter == 1) onOpenFindFriends else ({ showCreateDialog = true })
-                    )
-                }
-                else -> {
-                    item {
-                        Text(
-                            "${filteredPosts.size} " + if (filteredPosts.size == 1) "story" else "stories",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                FeedTab.Reviews -> FeedList(
+                    state = reviews,
+                    shown = remember(reviews.items, reviewFilters.query, reviewFilters.minRating) {
+                        reviews.items.filter { it.matches(reviewFilters.query, reviewFilters.minRating) }
+                    },
+                    key = { it.reviewId },
+                    filters = reviewFilters,
+                    listState = reviewScroll,
+                    noun = "reviews",
+                    signedOut = signedOut,
+                    showRating = true,
+                    onRefresh = feed::refresh,
+                    onLoadMore = feed::loadMore,
+                    onOpenProfile = onOpenProfile,
+                    header = shortcuts,
+                    empty = {
+                        ExploEmptyState(
+                            icon = Icons.Default.RateReview,
+                            title = "No reviews found in this view.",
+                            message = when (reviewFilters.scope) {
+                                FeedScope.Friends -> "Reviews by your friends appear here."
+                                else -> "Open a country, state, city or attraction in Explore to review it."
+                            },
+                            actionLabel = if (reviewFilters.scope == FeedScope.Friends) "Find People" else null,
+                            onAction = onOpenFindFriends
                         )
                     }
-                    items(filteredPosts, key = { it.postId }) { post ->
-                        PostCard(post = post, onClick = { onOpenPostDetail(post.postId) })
-                    }
+                ) { review ->
+                    ReviewCard(review = review, onClick = {
+                        feed.opening(FeedTab.Reviews, review.reviewId)
+                        onOpenReview(review.reviewId)
+                    })
                 }
             }
         }
@@ -248,7 +276,7 @@ fun CommunityScreen(
                 Button(
                     enabled = !loading && content.isNotBlank() && destination.isNotBlank() && audience != null,
                     onClick = {
-                        viewModel.createPost(content, destination, country, audience ?: return@Button)
+                        viewModel.createPost(content, destination, country, audience ?: return@Button, onPublished = feed::refresh)
                         chosenAudience = null
                         showCreateDialog = false
                         content = ""
@@ -409,27 +437,38 @@ fun PostCard(post: SocialPost, onClick: () -> Unit = {}) {
                 horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LikeButton(post)
+                LikeButton(
+                    itemId = post.postId,
+                    likeCount = post.likeCount,
+                    isLiked = { isPostLiked(post.postId) },
+                    setLiked = { if (it) likePost(post.postId) else unlikePost(post.postId) }
+                )
                 PostCount(Icons.Default.ChatBubbleOutline, post.commentCount, "comments")
             }
         }
     }
 }
 
+/** @param setLiked saves the new state */
 @Composable
-private fun LikeButton(post: SocialPost) {
+internal fun LikeButton(
+    itemId: String,
+    likeCount: Int,
+    isLiked: suspend SocialRepository.() -> Result<Boolean>,
+    setLiked: suspend SocialRepository.(Boolean) -> Result<Unit>
+) {
     val repository = remember { SocialRepository() }
     val scope = rememberCoroutineScope()
     // Null until read.
-    var liked by remember(post.postId) { mutableStateOf<Boolean?>(null) }
-    var busy by remember(post.postId) { mutableStateOf(false) }
-    var failed by remember(post.postId) { mutableStateOf(false) }
+    var liked by remember(itemId) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(itemId) { mutableStateOf(false) }
+    var failed by remember(itemId) { mutableStateOf(false) }
     // The count after a tap, kept with the loaded count it was based on so a reload replaces it.
-    var basedOn by rememberSaveable(post.postId) { mutableIntStateOf(-1) }
-    var tapped by rememberSaveable(post.postId) { mutableIntStateOf(0) }
-    val count = if (basedOn == post.likeCount) tapped else post.likeCount
+    var basedOn by rememberSaveable(itemId) { mutableIntStateOf(-1) }
+    var tapped by rememberSaveable(itemId) { mutableIntStateOf(0) }
+    val count = if (basedOn == likeCount) tapped else likeCount
 
-    LaunchedEffect(post.postId) { liked = repository.isPostLiked(post.postId).getOrNull() }
+    LaunchedEffect(itemId) { liked = repository.isLiked().getOrNull() }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(
@@ -440,10 +479,10 @@ private fun LikeButton(post: SocialPost) {
                 busy = true
                 failed = false
                 liked = !wasLiked
-                basedOn = post.likeCount
+                basedOn = likeCount
                 tapped = if (wasLiked) maxOf(0, before - 1) else before + 1
                 scope.launch {
-                    val result = if (wasLiked) repository.unlikePost(post.postId) else repository.likePost(post.postId)
+                    val result = repository.setLiked(!wasLiked)
                     if (result.isFailure) {
                         liked = wasLiked
                         tapped = before
@@ -467,7 +506,7 @@ private fun LikeButton(post: SocialPost) {
 }
 
 @Composable
-private fun PostCount(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
+internal fun PostCount(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
         Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.primary)
         Text(text = "$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

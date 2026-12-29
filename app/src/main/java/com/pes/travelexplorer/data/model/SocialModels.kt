@@ -74,8 +74,25 @@ data class PostComment(
     val authorUsername: String = "",
     val authorAvatarEmoji: String = "🌍",
     val text: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    // Replies only: the first comment of the thread, and the comment being answered.
+    val parentId: String = "",
+    val replyToId: String = ""
 )
+
+/** What a comment is on. */
+enum class CommentsOn(val collection: String) { Post("posts"), Review("reviews") }
+
+/** A first comment and its replies, oldest first. [first] is null if it was deleted or is hidden. */
+data class CommentThread(val id: String, val first: PostComment?, val replies: List<PostComment>)
+
+fun commentThreads(comments: List<PostComment>): List<CommentThread> =
+    comments.sortedBy { it.createdAt }
+        .groupBy { it.parentId.ifBlank { it.commentId } }
+        .map { (id, thread) ->
+            val (first, replies) = thread.partition { it.parentId.isBlank() }
+            CommentThread(id, first.firstOrNull(), replies)
+        }
 
 data class DestinationReview(
     val reviewId: String = "",
@@ -94,6 +111,7 @@ data class DestinationReview(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val likeCount: Int = 0,
+    val commentCount: Int = 0,
     // PUBLIC or PRIVATE (author + accepted friends). Mirrors the author's account
     // visibility; kept in sync by SocialRepository. Missing on legacy reviews,
     // which default to PRIVATE so strangers cannot read them until backfilled.
@@ -139,7 +157,7 @@ data class SocialNotification(
     val actorUid: String = "",
     val actorName: String = "",
     val actorAvatarEmoji: String = "🌍",
-    val type: String = "", // FRIEND_REQUEST, FRIEND_ACCEPT, POST_LIKE, POST_COMMENT, REVIEW_LIKE
+    val type: String = "", // one of NotificationType
     val relatedId: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     // Without the names, Firestore would store this Kotlin "is" property as "read".

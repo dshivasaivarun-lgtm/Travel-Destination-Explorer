@@ -35,7 +35,7 @@ data class NotificationsState(
 )
 
 /** The signed-in account's uid, following sign-in and sign-out. Guests count as signed out. */
-private fun authUids(): Flow<String?> = callbackFlow {
+internal fun authUids(): Flow<String?> = callbackFlow {
     val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
     val listener = FirebaseAuth.AuthStateListener { trySend(it.currentUser?.takeUnless { u -> u.isAnonymous }?.uid) }
     if (auth == null) trySend(null) else auth.addAuthStateListener(listener)

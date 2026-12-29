@@ -31,7 +31,8 @@ fun StateScreen(
     countryCode: String,
     viewModel: StateViewModel = viewModel(),
     onStateClick: (String, String) -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onOpenReview: (reviewId: String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -50,7 +51,8 @@ fun StateScreen(
                 destinationId = "state_overview_$countryCode",
                 destinationName = "Regions of $countryCode",
                 countryCode = countryCode,
-                destinationType = "STATE"
+                destinationType = "STATE",
+                onOpenReview = onOpenReview
             )
         }
         val contentModifier = Modifier

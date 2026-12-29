@@ -53,7 +53,8 @@ fun CountryDetailScreen(
     viewModel: CountryDetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     onBackClick: () -> Unit,
     onViewStatesClick: (String) -> Unit = {},
-    initialOpenReview: Boolean = false
+    initialOpenReview: Boolean = false,
+    onOpenReview: (reviewId: String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -90,6 +91,7 @@ fun CountryDetailScreen(
                     onOpenCurrencyConverter = onOpenCurrencyConverter,
                     onViewStatesClick = onViewStatesClick,
                     initialOpenReview = initialOpenReview,
+                    onOpenReview = onOpenReview,
                     modifier = Modifier.padding(paddingValues)
                 )
             }
@@ -107,6 +109,7 @@ fun CountryDetailContent(
     onOpenCurrencyConverter: () -> Unit,
     onViewStatesClick: (String) -> Unit,
     initialOpenReview: Boolean,
+    onOpenReview: (reviewId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -299,7 +302,8 @@ fun CountryDetailContent(
                     destinationId = country.codes?.alpha3 ?: fallbackCountryCode,
                     destinationName = countryName,
                     countryCode = country.codes?.alpha2 ?: "IN",
-                    initialOpenReview = initialOpenReview
+                    initialOpenReview = initialOpenReview,
+                    onOpenReview = onOpenReview
                 )
             }
         }

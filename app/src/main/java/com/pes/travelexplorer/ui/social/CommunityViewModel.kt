@@ -11,21 +11,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/** Publishing posts. The lists are in [FeedViewModel]. */
 class CommunityViewModel(
     private val repository: SocialRepository = SocialRepository()
 ) : ViewModel() {
-
-    private val _posts = MutableStateFlow<List<SocialPost>>(emptyList())
-    val posts: StateFlow<List<SocialPost>> = _posts.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
-
-    private val _loadFailed = MutableStateFlow(false)
-    val loadFailed: StateFlow<Boolean> = _loadFailed.asStateFlow()
 
     /** Audience the composer starts on; null until read. */
     private val _preselectedAudience = MutableStateFlow<String?>(null)
@@ -39,54 +34,29 @@ class CommunityViewModel(
         }
     }
 
-    fun loadPosts() {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-            _loadFailed.value = false
-            val res = repository.getPostsFeed()
-            res.fold(
-                onSuccess = { list ->
-                    _posts.value = list
-                },
-                onFailure = { err ->
-                    Log.e("CommunityViewModel", "Loading the feed failed.", err)
-                    _loadFailed.value = true
-                }
-            )
-            _loading.value = false
-        }
+    fun clearError() {
+        _error.value = null
     }
 
-    fun createPost(content: String, destinationName: String, country: String, visibility: String) {
+    fun createPost(content: String, destinationName: String, country: String, visibility: String, onPublished: () -> Unit) {
         if (content.isBlank() || destinationName.isBlank()) return
         viewModelScope.launch {
             _loading.value = true
+            _error.value = null
             val post = SocialPost(
                 content = content.trim(),
                 destinationName = destinationName.trim(),
                 country = country.trim(),
                 visibility = visibility
             )
-            val res = repository.createPost(post)
-            res.fold(
-                onSuccess = { loadPosts() },
+            repository.createPost(post).fold(
+                onSuccess = { onPublished() },
                 onFailure = { err ->
                     Log.e("CommunityViewModel", "Creating a post failed.", err)
                     _error.value = "Couldn't publish your post. Please check your internet connection and try again."
-                    _loading.value = false
                 }
             )
-        }
-    }
-
-    fun likePost(postId: String, liked: Boolean) {
-        viewModelScope.launch {
-            val res = if (liked) repository.unlikePost(postId) else repository.likePost(postId)
-            res.fold(
-                onSuccess = { loadPosts() },
-                onFailure = {}
-            )
+            _loading.value = false
         }
     }
 }
