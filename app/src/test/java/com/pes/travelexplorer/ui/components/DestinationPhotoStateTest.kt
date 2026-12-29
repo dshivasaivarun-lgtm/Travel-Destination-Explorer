@@ -8,8 +8,8 @@ import org.junit.Test
 class DestinationPhotoStateTest {
     @Test
     fun licensedCatalogueHasTwelveUniqueCountryCodesAndNoFallbackForUnknownCountries() {
-        assertEquals(12, DestinationPhotos.all.size)
-        assertEquals(12, DestinationPhotos.all.map { it.code }.toSet().size)
+        assertEquals(13, DestinationPhotos.all.size)
+        assertEquals(13, DestinationPhotos.all.map { it.code }.toSet().size)
         assertNull(DestinationPhotos.find("XXX"))
     }
 }

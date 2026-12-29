@@ -1,5 +1,9 @@
 package com.pes.travelexplorer.ui.trips
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploLoading
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -48,11 +52,15 @@ fun TripFormRoute(viewModel: TripsViewModel, tripId: Int, countryCode: String,
         listOfNotNull(existing?.let { it.destinationCountryCode to it.destinationCountryName }))
         .distinctBy { it.first }.sortedBy { it.second }
     when {
-        !loaded -> Column(Modifier.padding(24.dp)) { CircularProgressIndicator(); Text(stringResource(R.string.trip_loading)) }
-        failed -> Column(Modifier.padding(24.dp)) {
-            Text(stringResource(R.string.trip_not_found))
-            Button(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-        }
+        !loaded -> ExploLoading(Modifier.fillMaxSize().statusBarsPadding(), stringResource(R.string.trip_loading))
+        failed -> ExploEmptyState(
+            icon = Icons.Default.ErrorOutline,
+            title = stringResource(R.string.trip_not_found),
+            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+            actionLabel = stringResource(R.string.cancel),
+            onAction = onCancel,
+            iconTint = MaterialTheme.colorScheme.error
+        )
         else -> TripFormScreen(existingTrip = existing, destinations = options,
             initialCountryCode = countryCode, saving = saving, saveFailed = error != null,
             loadingDestinations = loadingCountries, destinationLoadFailed = countryLoadFailed,

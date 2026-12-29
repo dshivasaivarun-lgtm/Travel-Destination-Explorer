@@ -1,167 +1,139 @@
-
 package com.pes.travelexplorer.ui.wishlist
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import com.pes.travelexplorer.data.repository.CountryCatalog
+import com.pes.travelexplorer.ui.components.CountryFlagImage
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.pes.travelexplorer.data.local.WishlistEntity
+import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.components.ExploEmptyState
+import com.pes.travelexplorer.ui.components.ExploTopBar
+import com.pes.travelexplorer.ui.theme.Dimens
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.res.stringResource
-import com.pes.travelexplorer.R
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.painterResource
-import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-import com.bumptech.glide.integration.compose.GlideImage
+import com.pes.travelexplorer.R
+import com.pes.travelexplorer.ui.components.ExploCard
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalGlideComposeApi::class
-)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WishlistScreen(
     viewModel: WishlistViewModel,
     onCountryClick: (String) -> Unit = {},
-    onPlanTrip: (String) -> Unit = {}
+    onPlanTrip: (String) -> Unit = {},
+    onOpenProfile: () -> Unit = {}
 ) {
     val wishlist by viewModel.wishlist.collectAsState()
+    var removing by remember { mutableStateOf<WishlistEntity?>(null) }
+
+    removing?.let { country ->
+        ExploConfirmDialog(
+            title = "Remove from wishlist?",
+            message = "${country.countryName} will be removed from your saved destinations.",
+            confirmLabel = "Remove",
+            onConfirm = { viewModel.removeCountry(country.cca3); removing = null },
+            onDismiss = { removing = null }
+        )
+    }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Favorite,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-
-                        Text(
-                            text = " My Wishlist",
-                            style = MaterialTheme.typography.titleLarge
-                        )
+            ExploTopBar(
+                title = "My Wishlist",
+                subtitle = if (wishlist.isEmpty()) null else "${wishlist.size} saved destinations",
+                actions = {
+                    IconButton(onClick = onOpenProfile) {
+                        Icon(imageVector = Icons.Default.AccountCircle, contentDescription = "Profile", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             )
         }
     ) { paddingValues ->
-
         if (wishlist.isEmpty()) {
-            Box(
+            ExploEmptyState(
+                icon = Icons.Default.FavoriteBorder,
+                title = stringResource(R.string.empty_wishlist),
+                message = stringResource(R.string.empty_wishlist_help),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_travel_empty),
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = "Your wishlist is empty",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-
-                    Text(
-                        text = "Save your favourite countries from Explore.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
+                    .padding(paddingValues)
+                    .verticalScroll(rememberScrollState())
+            )
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(paddingValues),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+                contentPadding = PaddingValues(
+                    start = Dimens.ScreenPadding, end = Dimens.ScreenPadding,
+                    top = Dimens.SpaceMd, bottom = Dimens.SpaceXl
+                )
             ) {
                 items(
                     items = wishlist,
                     key = { it.cca3 }
                 ) { country ->
-
-                    Card(onClick = { onCountryClick(country.cca3) },
-                        modifier = Modifier.fillMaxWidth(),
-                        elevation = CardDefaults.cardElevation(
-                            defaultElevation = 3.dp
-                        )
+                    ExploCard(
+                        onClick = { onCountryClick(country.cca3) },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (!country.flagUrl.isNullOrBlank()) {
-                                GlideImage(
-                                    model = country.flagUrl,
-                                    contentDescription = "${country.countryName} flag",
-                                    modifier = Modifier.size(64.dp, 44.dp)
-                                )
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 12.dp)
+                        Column(Modifier.fillMaxWidth().padding(start = Dimens.SpaceMd, end = Dimens.SpaceXs, top = Dimens.SpaceMd, bottom = Dimens.SpaceXs)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
                             ) {
-                                Text(
-                                    text = country.countryName,
-                                    style = MaterialTheme.typography.titleMedium
+                                CountryFlagImage(
+                                    url = country.flagUrl,
+                                    emoji = CountryCatalog.find(country.cca3)?.flag?.emoji,
+                                    description = "${country.countryName} flag",
+                                    modifier = Modifier.size(60.dp, 40.dp)
                                 )
 
-                                Text(
-                                    text = country.region ?: "Unknown region",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-
-                                TextButton(onClick = { onPlanTrip(country.cca3) }) { Text(stringResource(R.string.plan_trip)) }
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    viewModel.removeCountry(country.cca3)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = country.countryName,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = country.region ?: "Unknown region",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
+
+                                IconButton(onClick = { removing = country }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = "Remove from wishlist",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = { onPlanTrip(country.cca3) },
+                                modifier = Modifier.align(Alignment.End)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Remove from wishlist",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                                Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.size(Dimens.IconSm))
+                                Spacer(Modifier.width(Dimens.SpaceXs))
+                                Text(stringResource(R.string.plan_trip))
                             }
                         }
                     }

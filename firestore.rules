@@ -1,0 +1,950 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =====================================================
+    // HELPER FUNCTIONS
+    // =====================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isAuthenticated() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner(authorUid) {
+      return isAuthenticated() && request.auth.uid == authorUid;
+    }
+
+    function isFriend(userId) {
+      return isAuthenticated() &&
+        exists(
+          /databases/$(database)/documents/users/$(userId)/friends/$(request.auth.uid)
+        );
+    }
+
+    function isNotBlocked(userId) {
+      return !isAuthenticated() ||
+        (
+          !exists(
+            /databases/$(database)/documents/users/$(userId)/blockedUsers/$(request.auth.uid)
+          ) &&
+          !exists(
+            /databases/$(database)/documents/users/$(request.auth.uid)/blockedUsers/$(userId)
+          )
+        );
+    }
+
+    // The signed-in writer's account is PUBLIC (profile visibility is read at request time).
+    function callerAccountIsPublic() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.visibility == 'PUBLIC';
+    }
+
+    // Reviews: a review's authorVisibility mirrors the author's account visibility.
+    // Writes may set PUBLIC only while the account is PUBLIC (see reviewVisibilityAllowed),
+    // so the stored field cannot be used to publish a private account's reviews.
+    // The stored field (not a join to the author's profile) is what lets destination
+    // and feed LIST queries pass the rules: Firestore cannot check another document
+    // per result inside a list query. Legacy reviews without the field are private.
+    // Read checks deliberately do NOT include isNotBlocked (see note on blocking below).
+    // The authorVisibility check comes first so that list queries constrained by it
+    // are accepted without evaluating the author-specific clauses.
+    // Blocking removes friendships, and blocked users cannot write (likes,
+    // comments, requests, notifications all check isNotBlocked). The app hides
+    // blocked authors' content on the client as a display filter only.
+    function canReadReview(data) {
+      return isAuthenticated() && (
+        ('authorVisibility' in data && data.authorVisibility == 'PUBLIC') ||
+        isDocOwner(data.authorUid) ||
+        isFriend(data.authorUid)
+      );
+    }
+
+    function reviewVisibilityAllowed(data) {
+      return data.authorVisibility == 'PRIVATE' || callerAccountIsPublic();
+    }
+
+    // -----------------------------------------------------
+    // Counters. A like counter may change only by the matching like document,
+    // written in the same transaction by the signed-in user (existsAfter).
+    // Comment counts may only rise by one, and a comment document must come
+    // with that increment (see the comments rules).
+    // -----------------------------------------------------
+
+    function likeCounterValid(likePath) {
+      return request.resource.data.likeCount is int && (
+        (!exists(likePath) && existsAfter(likePath) &&
+          request.resource.data.likeCount == resource.data.get('likeCount', 0) + 1) ||
+        (exists(likePath) && !existsAfter(likePath) &&
+          request.resource.data.likeCount ==
+            (resource.data.get('likeCount', 0) > 0 ? resource.data.get('likeCount', 0) - 1 : 0))
+      );
+    }
+
+    function commentCounterIncremented() {
+      return request.resource.data.commentCount is int &&
+        request.resource.data.commentCount == resource.data.get('commentCount', 0) + 1;
+    }
+
+    // A comment count may fall by one only when the caller deletes their own comment,
+    // named in lastDeletedCommentId, in the same transaction.
+    // [parent] is 'posts' or 'reviews'.
+    function commentCounterDecremented(parent, parentId) {
+      let comment = /databases/$(database)/documents/$(parent)/$(parentId)/comments/$(request.resource.data.lastDeletedCommentId);
+      let count = resource.data.get('commentCount', 0);
+      return request.resource.data.commentCount == (count > 0 ? count - 1 : 0) &&
+        exists(comment) &&
+        !existsAfter(comment) &&
+        get(comment).data.authorUid == request.auth.uid;
+    }
+
+    // -----------------------------------------------------
+    // Comments and replies, the same for posts and reviews. A reply is a comment that also
+    // names the comment it answers (replyToId) and the first comment of that thread
+    // (parentId). Someone blocked, in either direction, cannot be answered.
+    // -----------------------------------------------------
+
+    function validNewComment(data, commentId) {
+      return data.commentId == commentId &&
+        data.authorUid == request.auth.uid &&
+        data.keys().hasOnly([
+          'commentId',
+          'authorUid',
+          'authorName',
+          'authorUsername',
+          'authorAvatarEmoji',
+          'text',
+          'createdAt',
+          'parentId',
+          'replyToId'
+        ]) &&
+        data.keys().hasAll([
+          'commentId',
+          'authorUid',
+          'text',
+          'createdAt'
+        ]) &&
+        data.text is string &&
+        data.text.size() >= 1 &&
+        data.createdAt is int;
+    }
+
+    function answersReadableComment(parent, itemId, data) {
+      let answered = get(/databases/$(database)/documents/$(parent)/$(itemId)/comments/$(data.replyToId)).data;
+      return data.parentId == answered.get('parentId', data.replyToId) &&
+        isNotBlocked(answered.authorUid);
+    }
+
+    function validReply(parent, itemId, data) {
+      return !data.keys().hasAny(['parentId', 'replyToId']) ||
+        (data.keys().hasAll(['parentId', 'replyToId']) &&
+          answersReadableComment(parent, itemId, data));
+    }
+
+    // -----------------------------------------------------
+    // Notifications: the actor is the signed-in writer, the recipient is the one
+    // the action concerns, the action is still in place, and the id is the single
+    // id that action allows (NotificationIds in the app), so it cannot be repeated.
+    // Limits: this cannot rate-limit new comments or new friend requests; that
+    // needs a trusted backend.
+    // -----------------------------------------------------
+
+    function postNotificationValid(data, recipientUid, notifId) {
+      let postPath = /databases/$(database)/documents/posts/$(data.relatedId);
+      return get(postPath).data.authorUid == recipientUid && (
+        (data.type == 'POST_LIKE' &&
+          notifId == 'POST_LIKE_' + data.actorUid + '_' + data.relatedId &&
+          exists(/databases/$(database)/documents/posts/$(data.relatedId)/likes/$(data.actorUid))) ||
+        // The comment's own id is the part after 'POST_COMMENT_'.
+        (data.type == 'POST_COMMENT' &&
+          notifId.matches('POST_COMMENT_[A-Za-z0-9]+') &&
+          get(/databases/$(database)/documents/posts/$(data.relatedId)/comments/$(notifId.split('_')[2])).data.authorUid
+            == data.actorUid)
+      );
+    }
+
+    // The recipient wrote the review the actor commented on.
+    function reviewCommentNotificationValid(data, recipientUid, notifId) {
+      return notifId.matches('REVIEW_COMMENT_[A-Za-z0-9]+') &&
+        get(/databases/$(database)/documents/reviews/$(data.relatedId)).data.authorUid == recipientUid &&
+        get(/databases/$(database)/documents/reviews/$(data.relatedId)/comments/$(notifId.split('_')[2])).data.authorUid
+          == data.actorUid;
+    }
+
+    // The recipient wrote the comment the actor's reply answers.
+    function replyNotificationValid(parent, data, recipientUid, notifId) {
+      let reply = get(/databases/$(database)/documents/$(parent)/$(data.relatedId)/comments/$(notifId.split('_')[2])).data;
+      return notifId.matches(data.type + '_[A-Za-z0-9]+') &&
+        reply.authorUid == data.actorUid &&
+        get(/databases/$(database)/documents/$(parent)/$(data.relatedId)/comments/$(reply.replyToId)).data.authorUid
+          == recipientUid;
+    }
+
+    function reviewNotificationValid(data, recipientUid, notifId) {
+      return notifId == 'REVIEW_LIKE_' + data.actorUid + '_' + data.relatedId &&
+        get(/databases/$(database)/documents/reviews/$(data.relatedId)).data.authorUid == recipientUid &&
+        exists(/databases/$(database)/documents/reviews/$(data.relatedId)/likes/$(data.actorUid));
+    }
+
+    // A request the actor sent to the recipient, still pending.
+    function friendRequestNotificationValid(data, recipientUid, notifId) {
+      let req = get(/databases/$(database)/documents/users/$(recipientUid)/friendRequests/$(data.actorUid + '_' + recipientUid)).data;
+      return data.relatedId == data.actorUid + '_' + recipientUid &&
+        req.senderUid == data.actorUid &&
+        req.status == 'PENDING' &&
+        notifId == 'FRIEND_REQUEST_' + data.actorUid + '_' + string(req.createdAt);
+    }
+
+    // A request the recipient sent, which the actor has accepted.
+    function friendAcceptNotificationValid(data, recipientUid, notifId) {
+      let req = get(/databases/$(database)/documents/users/$(data.actorUid)/friendRequests/$(recipientUid + '_' + data.actorUid)).data;
+      return data.relatedId == recipientUid + '_' + data.actorUid &&
+        req.senderUid == recipientUid &&
+        req.status == 'ACCEPTED' &&
+        notifId == 'FRIEND_ACCEPT_' + data.actorUid + '_' + string(req.createdAt);
+    }
+
+    function notificationBackedByAction(data, recipientUid, notifId) {
+      return data.type in ['POST_LIKE', 'POST_COMMENT']
+        ? postNotificationValid(data, recipientUid, notifId)
+        : data.type == 'REVIEW_LIKE'
+          ? reviewNotificationValid(data, recipientUid, notifId)
+          : data.type == 'REVIEW_COMMENT'
+            ? reviewCommentNotificationValid(data, recipientUid, notifId)
+            : data.type in ['POST_REPLY', 'REVIEW_REPLY']
+              ? replyNotificationValid(data.type == 'POST_REPLY' ? 'posts' : 'reviews', data, recipientUid, notifId)
+              : data.type == 'FRIEND_REQUEST'
+                ? friendRequestNotificationValid(data, recipientUid, notifId)
+                : data.type == 'FRIEND_ACCEPT' && friendAcceptNotificationValid(data, recipientUid, notifId);
+    }
+
+    // The name shown in a notification must be the actor's own.
+    function callerDisplayName() {
+      let name = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('displayName', '');
+      return name != '' ? name : 'A traveler';
+    }
+
+    // -----------------------------------------------------
+    // Recommendations (stored inside the review document).
+    // Rules cannot loop over lists, so each list is checked by index up to
+    // the maximum of 5 entries; the size guard on each index keeps every
+    // access in bounds. Limits mirror RecommendationLimits in the app.
+    // -----------------------------------------------------
+
+    function validStay(s) {
+      return s is map &&
+        s.keys().hasOnly(['name', 'type', 'priceRange', 'rating', 'description']) &&
+        s.keys().hasAll(['name', 'type', 'priceRange', 'rating', 'description']) &&
+        s.name is string && s.name.size() >= 1 && s.name.size() <= 80 &&
+        s.type in ['Hotel', 'Hostel', 'Resort', 'Homestay', 'Other'] &&
+        s.priceRange is string && s.priceRange.size() <= 40 &&
+        s.rating is int && s.rating >= 0 && s.rating <= 5 &&
+        s.description is string && s.description.size() <= 400;
+    }
+
+    function validRestaurant(r) {
+      return r is map &&
+        r.keys().hasOnly(['name', 'cuisine', 'priceRange', 'rating', 'recommendedDish', 'description']) &&
+        r.keys().hasAll(['name', 'cuisine', 'priceRange', 'rating', 'recommendedDish', 'description']) &&
+        r.name is string && r.name.size() >= 1 && r.name.size() <= 80 &&
+        r.cuisine is string && r.cuisine.size() <= 60 &&
+        r.priceRange is string && r.priceRange.size() <= 40 &&
+        r.rating is int && r.rating >= 0 && r.rating <= 5 &&
+        r.recommendedDish is string && r.recommendedDish.size() <= 80 &&
+        r.description is string && r.description.size() <= 400;
+    }
+
+    function validTip(t) {
+      return t is map &&
+        t.keys().hasOnly(['tip', 'bestTime', 'transport', 'expenses']) &&
+        t.keys().hasAll(['tip', 'bestTime', 'transport', 'expenses']) &&
+        t.tip is string && t.tip.size() >= 1 && t.tip.size() <= 400 &&
+        t.bestTime is string && t.bestTime.size() <= 80 &&
+        t.transport is string && t.transport.size() <= 300 &&
+        t.expenses is string && t.expenses.size() <= 200;
+    }
+
+    function validStays(entries) {
+      return entries is list && entries.size() <= 5 &&
+        (entries.size() < 1 || validStay(entries[0])) &&
+        (entries.size() < 2 || validStay(entries[1])) &&
+        (entries.size() < 3 || validStay(entries[2])) &&
+        (entries.size() < 4 || validStay(entries[3])) &&
+        (entries.size() < 5 || validStay(entries[4]));
+    }
+
+    function validRestaurants(entries) {
+      return entries is list && entries.size() <= 5 &&
+        (entries.size() < 1 || validRestaurant(entries[0])) &&
+        (entries.size() < 2 || validRestaurant(entries[1])) &&
+        (entries.size() < 3 || validRestaurant(entries[2])) &&
+        (entries.size() < 4 || validRestaurant(entries[3])) &&
+        (entries.size() < 5 || validRestaurant(entries[4]));
+    }
+
+    function validTips(entries) {
+      return entries is list && entries.size() <= 5 &&
+        (entries.size() < 1 || validTip(entries[0])) &&
+        (entries.size() < 2 || validTip(entries[1])) &&
+        (entries.size() < 3 || validTip(entries[2])) &&
+        (entries.size() < 4 || validTip(entries[3])) &&
+        (entries.size() < 5 || validTip(entries[4]));
+    }
+
+    function validRecommendations(data) {
+      return !('recommendations' in data) || (
+        data.recommendations is map &&
+        data.recommendations.keys().hasOnly(['stays', 'restaurants', 'tips']) &&
+        (!('stays' in data.recommendations) || validStays(data.recommendations.stays)) &&
+        (!('restaurants' in data.recommendations) || validRestaurants(data.recommendations.restaurants)) &&
+        (!('tips' in data.recommendations) || validTips(data.recommendations.tips))
+      );
+    }
+
+    function canReadPost(data) {
+      return isAuthenticated() && (
+        data.visibility == 'PUBLIC' ||
+        isDocOwner(data.authorUid) ||
+        (data.visibility == 'FRIENDS' && isFriend(data.authorUid))
+      );
+    }
+
+
+    // =====================================================
+    // 1. USERNAME RESERVATIONS
+    // =====================================================
+
+    match /usernames/{username} {
+
+      allow read: if true;
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['uid']) &&
+        request.resource.data.uid == request.auth.uid &&
+        !exists(
+          /databases/$(database)/documents/usernames/$(username)
+        );
+
+          allow update: if false;
+
+      // Owners may release their old username when changing it.
+      allow delete: if isAuthenticated() &&
+        resource.data.uid == request.auth.uid;
+    }
+
+
+    // =====================================================
+    // 2. USER PROFILES AND SUBCOLLECTIONS
+    // =====================================================
+
+    match /users/{userId} {
+
+      // Full profile: owner, accepted friends, or a PUBLIC account.
+      // Private accounts are described to strangers by searchIndex (limited fields) only.
+      allow read: if isOwner(userId) ||
+        (
+          isAuthenticated() &&
+          isNotBlocked(userId) &&
+          (
+            isFriend(userId) ||
+            resource.data.visibility == 'PUBLIC'
+          )
+        );
+
+      allow create: if isOwner(userId) &&
+        request.resource.data.keys().hasAll([
+          'uid',
+          'displayName',
+          'username',
+          'usernameLowercase'
+        ]) &&
+        request.resource.data.uid == userId;
+
+      // Username changes are allowed only onto a name this user has already
+      // reserved in /usernames (changeUsername reserves first, then updates).
+      allow update: if isOwner(userId) &&
+        request.resource.data.uid == resource.data.uid &&
+        (
+          !('usernameLowercase' in resource.data) ||
+          resource.data.usernameLowercase == '' ||
+          request.resource.data.usernameLowercase ==
+            resource.data.usernameLowercase ||
+          get(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLowercase)).data.uid ==
+            request.auth.uid
+        );
+
+      allow delete: if isOwner(userId);
+
+
+      // ---------------------------------------------
+      // Private personal data
+      // ---------------------------------------------
+
+      match /wishlist/{cca3} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /trips/{tripId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /travelJournal/{journalId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /stateTravel/{stateId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /myReviews/{reviewId} {
+        allow read, write: if isOwner(userId);
+      }
+
+
+      // ---------------------------------------------
+      // Device tokens for phone notifications
+      // One document per installed copy of the app. Only the owner reads or
+      // writes them; nobody can look up another account's phones. A sender
+      // reads them with server credentials, which these rules do not apply to.
+      // ---------------------------------------------
+
+      match /deviceTokens/{deviceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isEmailVerified() &&
+          request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+          request.resource.data.keys().hasAll(['token', 'platform', 'updatedAt']) &&
+          request.resource.data.token is string &&
+          request.resource.data.token.size() > 0 &&
+          request.resource.data.token.size() <= 4096 &&
+          request.resource.data.platform == 'android' &&
+          request.resource.data.updatedAt is number;
+      }
+
+
+      // ---------------------------------------------
+      // Friends
+      // ---------------------------------------------
+
+      match /friends/{friendUid} {
+
+        allow read: if isOwner(userId) ||
+          isFriend(userId);
+
+        allow create: if isAuthenticated() &&
+          (
+            (
+              request.auth.uid == userId &&
+              existsAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(friendUid + '_' + request.auth.uid)
+              ) &&
+              getAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(friendUid + '_' + request.auth.uid)
+              ).data.status == 'ACCEPTED'
+            )
+            ||
+            (
+              request.auth.uid == friendUid &&
+              existsAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(userId + '_' + request.auth.uid)
+              ) &&
+              getAfter(
+                /databases/$(database)/documents/users/$(request.auth.uid)/friendRequests/$(userId + '_' + request.auth.uid)
+              ).data.status == 'ACCEPTED'
+            )
+          );
+
+        allow update: if false;
+
+        // Either side may remove the friendship (unfriend or block batch
+        // deletes both documents).
+        allow delete: if isOwner(userId) ||
+          (isAuthenticated() && request.auth.uid == friendUid);
+      }
+
+
+      // ---------------------------------------------
+      // Friend requests
+      // ---------------------------------------------
+
+      match /friendRequests/{requestId} {
+
+        allow read: if isOwner(userId) ||
+          (
+            isAuthenticated() &&
+            resource.data.senderUid == request.auth.uid
+          );
+
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          request.resource.data.senderUid == request.auth.uid &&
+          request.resource.data.receiverUid == userId &&
+          request.resource.data.status == 'PENDING' &&
+          requestId == request.auth.uid + '_' + userId &&
+          request.auth.uid != userId &&
+          request.resource.data.keys().hasAll([
+            'id',
+            'senderUid',
+            'receiverUid',
+            'status'
+          ]) &&
+          isNotBlocked(userId);
+
+        allow update: if
+          (
+            isOwner(userId) &&
+            resource.data.receiverUid == userId &&
+            resource.data.status == 'PENDING' &&
+            request.resource.data.status in [
+              'ACCEPTED',
+              'REJECTED'
+            ] &&
+            // Accepting creates a friendship, so it needs a verified email.
+            // Rejecting stays open to everyone.
+            (request.resource.data.status != 'ACCEPTED' || isEmailVerified()) &&
+            request.resource.data.senderUid ==
+              resource.data.senderUid &&
+            request.resource.data.receiverUid ==
+              resource.data.receiverUid &&
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          )
+
+          ||
+
+          (
+            isAuthenticated() &&
+            resource.data.senderUid == request.auth.uid &&
+            resource.data.status == 'PENDING' &&
+            request.resource.data.status == 'CANCELED' &&
+            request.resource.data.senderUid ==
+              resource.data.senderUid &&
+            request.resource.data.receiverUid ==
+              resource.data.receiverUid &&
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) ||
+          (
+            isAuthenticated() &&
+            resource.data.senderUid == request.auth.uid
+          );
+      }
+
+
+      // ---------------------------------------------
+      // Notifications
+      // ---------------------------------------------
+
+      match /notifications/{notifId} {
+
+        allow read, delete: if isOwner(userId);
+
+        // Created only by the actor it names, with the fields SocialRepository.sendNotification
+        // writes, and only when the reported action exists (see notificationBackedByAction).
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          isNotBlocked(userId) &&
+          notifId == request.resource.data.notificationId &&
+          request.resource.data.recipientUid == userId &&
+          request.resource.data.actorUid == request.auth.uid &&
+          request.resource.data.recipientUid != request.resource.data.actorUid &&
+          request.resource.data.keys().hasOnly([
+            'notificationId',
+            'recipientUid',
+            'actorUid',
+            'actorName',
+            'actorAvatarEmoji',
+            'type',
+            'relatedId',
+            'createdAt',
+            'isRead'
+          ]) &&
+          request.resource.data.keys().hasAll([
+            'notificationId',
+            'recipientUid',
+            'actorUid',
+            'actorName',
+            'type',
+            'relatedId',
+            'createdAt',
+            'isRead'
+          ]) &&
+          request.resource.data.type in [
+            'FRIEND_REQUEST',
+            'FRIEND_ACCEPT',
+            'POST_LIKE',
+            'POST_COMMENT',
+            'POST_REPLY',
+            'REVIEW_LIKE',
+            'REVIEW_COMMENT',
+            'REVIEW_REPLY'
+          ] &&
+          request.resource.data.isRead == false &&
+          request.resource.data.actorName == callerDisplayName() &&
+          request.resource.data.relatedId is string &&
+          request.resource.data.createdAt is int &&
+          notificationBackedByAction(request.resource.data, userId, notifId);
+
+        allow update: if isOwner(userId) &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['isRead']) &&
+          request.resource.data.isRead is bool;
+      }
+
+
+      // ---------------------------------------------
+      // Blocked users
+      // The owner manages the list. A blocked user may check whether they are
+      // blocked by that specific account (needed to show the correct state).
+      // ---------------------------------------------
+
+      match /blockedUsers/{blockedUid} {
+        allow read: if isOwner(userId) ||
+          (isAuthenticated() && blockedUid == request.auth.uid);
+        allow write: if isOwner(userId);
+      }
+
+    } // END USERS
+
+
+    // Sent requests: a sender may list their own requests across all recipients.
+    // They can already read each of these documents individually.
+    match /{path=**}/friendRequests/{requestId} {
+      allow list: if isAuthenticated() &&
+        resource.data.senderUid == request.auth.uid;
+    }
+
+
+    // =====================================================
+    // 3. COMMUNITY POSTS, LIKES AND COMMENTS
+    // =====================================================
+
+    match /posts/{postId} {
+
+      // Single-document reads also respect blocking. List queries cannot check
+      // blocking per result (see canReadReview), so they rely on visibility only.
+      allow get: if canReadPost(resource.data) &&
+        isNotBlocked(resource.data.authorUid);
+
+      allow list: if canReadPost(resource.data);
+
+      allow create: if isAuthenticated() &&
+        isEmailVerified() &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.visibility in [
+          'PUBLIC',
+          'FRIENDS',
+          'PRIVATE'
+        ] &&
+        request.resource.data.likeCount == 0 &&
+        request.resource.data.commentCount == 0 &&
+        request.resource.data.keys().hasAll([
+          'postId',
+          'authorUid',
+          'content',
+          'visibility'
+        ]);
+
+      // Owners edit their post but cannot change the counters. Other readers may
+      // only change a counter alongside the matching like or comment write.
+      allow update: if (
+          isDocOwner(resource.data.authorUid) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          // A post's audience can be changed, but only to a known value.
+          (request.resource.data.visibility == resource.data.visibility ||
+            request.resource.data.visibility in ['PUBLIC', 'FRIENDS', 'PRIVATE']) &&
+          request.resource.data.get('likeCount', 0) == resource.data.get('likeCount', 0) &&
+          request.resource.data.get('commentCount', 0) == resource.data.get('commentCount', 0)
+        ) ||
+        (
+          canReadPost(resource.data) &&
+          isEmailVerified() &&
+          isNotBlocked(resource.data.authorUid) &&
+          (
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']) &&
+              likeCounterValid(path('/databases/' + database + '/documents/posts/' + postId + '/likes/' + request.auth.uid))
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']) &&
+              commentCounterIncremented()
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['commentCount', 'lastDeletedCommentId']) &&
+              commentCounterDecremented('posts', postId)
+            )
+          )
+        );
+
+      allow delete: if isDocOwner(resource.data.authorUid);
+
+
+      match /likes/{likeUid} {
+
+        allow read: if canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid);
+
+        allow create, delete: if isAuthenticated() &&
+          isEmailVerified() &&
+          likeUid == request.auth.uid &&
+          canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid);
+      }
+
+
+      match /comments/{commentId} {
+
+        allow read: if canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid);
+
+        // A comment must come with the post's comment count rising by one in the
+        // same transaction (getAfter), so comments and counters cannot diverge.
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          validNewComment(request.resource.data, commentId) &&
+          validReply('posts', postId, request.resource.data) &&
+          canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid) &&
+          getAfter(/databases/$(database)/documents/posts/$(postId)).data.get('commentCount', 0) ==
+            get(/databases/$(database)/documents/posts/$(postId)).data.get('commentCount', 0) + 1;
+
+        // An edit cannot move a comment to another thread.
+        allow update: if isDocOwner(resource.data.authorUid) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['parentId', 'replyToId']);
+
+        allow delete: if isDocOwner(resource.data.authorUid);
+
+        // One document per person who likes the comment; the app counts them.
+        match /likes/{likeUid} {
+
+          allow read: if canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid);
+
+          allow create: if isAuthenticated() &&
+            isEmailVerified() &&
+            likeUid == request.auth.uid &&
+            request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+            request.resource.data.uid == request.auth.uid &&
+            canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid) &&
+            isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)/comments/$(commentId)).data.authorUid);
+
+          allow delete: if isAuthenticated() && likeUid == request.auth.uid;
+        }
+      }
+    }
+
+
+    // =====================================================
+    // 4. DESTINATION REVIEWS AND RATINGS
+    // =====================================================
+
+    match /reviews/{reviewId} {
+
+      // Single-document reads also respect blocking; list queries rely on visibility.
+      allow get: if canReadReview(resource.data) &&
+        isNotBlocked(resource.data.authorUid);
+
+      allow list: if canReadReview(resource.data);
+
+      allow create: if isAuthenticated() &&
+        isEmailVerified() &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.authorVisibility in [
+          'PUBLIC',
+          'PRIVATE'
+        ] &&
+        request.resource.data.likeCount == 0 &&
+        request.resource.data.get('commentCount', 0) == 0 &&
+        request.resource.data.rating is int &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        request.resource.data.keys().hasAll([
+          'reviewId',
+          'authorUid',
+          'rating',
+          'reviewText',
+          'authorVisibility'
+        ]) &&
+        reviewVisibilityAllowed(request.resource.data) &&
+        validRecommendations(request.resource.data);
+
+      // Owners edit their review (including the visibility sync), but never the
+      // counters. Any reader may change likeCount only with their own like document,
+      // and commentCount only with their own comment.
+      allow update: if (
+          isDocOwner(resource.data.authorUid) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.authorVisibility in [
+            'PUBLIC',
+            'PRIVATE'
+          ] &&
+          request.resource.data.get('likeCount', 0) == resource.data.get('likeCount', 0) &&
+          request.resource.data.get('commentCount', 0) == resource.data.get('commentCount', 0) &&
+          request.resource.data.rating is int &&
+          request.resource.data.rating >= 1 &&
+          request.resource.data.rating <= 5 &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          reviewVisibilityAllowed(request.resource.data) &&
+          validRecommendations(request.resource.data)
+        ) ||
+        (
+          canReadReview(resource.data) &&
+          isEmailVerified() &&
+          isNotBlocked(resource.data.authorUid) &&
+          (
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']) &&
+              likeCounterValid(path('/databases/' + database + '/documents/reviews/' + reviewId + '/likes/' + request.auth.uid))
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']) &&
+              commentCounterIncremented()
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['commentCount', 'lastDeletedCommentId']) &&
+              commentCounterDecremented('reviews', reviewId)
+            )
+          )
+        );
+
+      allow delete: if isDocOwner(resource.data.authorUid);
+
+
+      match /likes/{likeUid} {
+
+        allow read: if canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+
+        allow create, delete: if isAuthenticated() &&
+          isEmailVerified() &&
+          likeUid == request.auth.uid &&
+          canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+      }
+
+
+      // Same rules as the comments on a post, for whoever may read the review.
+      match /comments/{commentId} {
+
+        allow read: if canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+
+        allow create: if isAuthenticated() &&
+          isEmailVerified() &&
+          validNewComment(request.resource.data, commentId) &&
+          validReply('reviews', reviewId, request.resource.data) &&
+          canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+          isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid) &&
+          getAfter(/databases/$(database)/documents/reviews/$(reviewId)).data.get('commentCount', 0) ==
+            get(/databases/$(database)/documents/reviews/$(reviewId)).data.get('commentCount', 0) + 1;
+
+        allow update: if false;
+
+        allow delete: if isDocOwner(resource.data.authorUid);
+
+        match /likes/{likeUid} {
+
+          allow read: if canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid);
+
+          allow create: if isAuthenticated() &&
+            isEmailVerified() &&
+            likeUid == request.auth.uid &&
+            request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+            request.resource.data.uid == request.auth.uid &&
+            canReadReview(get(/databases/$(database)/documents/reviews/$(reviewId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)).data.authorUid) &&
+            isNotBlocked(get(/databases/$(database)/documents/reviews/$(reviewId)/comments/$(commentId)).data.authorUid);
+
+          allow delete: if isAuthenticated() && likeUid == request.auth.uid;
+        }
+      }
+    }
+
+
+    // =====================================================
+    // 5. MODERATION REPORTS
+    // =====================================================
+
+    match /reports/{reportId} {
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.keys().hasAll([
+          'reportId',
+          'reporterUid',
+          'targetType',
+          'targetId',
+          'reason'
+        ]);
+
+      allow read, update, delete: if false;
+    }
+
+
+    // =====================================================
+    // 6. PUBLIC SEARCH INDEX
+    // Holds only display-level fields. Private profile data
+    // (bio, home city, interests, privacy, counters) is never written here.
+    // =====================================================
+
+    match /searchIndex/{uid} {
+
+      allow read: if isAuthenticated();
+
+      // Allowlist of exactly the fields SocialRepository.syncSearchIndex writes.
+      // The public name/username keys exist only while the account is PUBLIC.
+      allow create, update: if isAuthenticated() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'username',
+          'avatarEmoji',
+          'updatedAt',
+          'publicNameKey',
+          'publicUsernameKey'
+        ]) &&
+        request.resource.data.keys().hasAll([
+          'uid',
+          'displayName',
+          'username',
+          'avatarEmoji',
+          'updatedAt'
+        ]) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.displayName is string &&
+        request.resource.data.username is string &&
+        request.resource.data.avatarEmoji is string &&
+        request.resource.data.updatedAt is int &&
+        (
+          !request.resource.data.keys().hasAny(['publicNameKey', 'publicUsernameKey']) ||
+          (
+            request.resource.data.publicNameKey is string &&
+            request.resource.data.publicUsernameKey is string &&
+            get(/databases/$(database)/documents/users/$(uid)).data.visibility == 'PUBLIC'
+          )
+        );
+
+      allow delete: if isAuthenticated() && request.auth.uid == uid;
+    }
+
+  }
+}

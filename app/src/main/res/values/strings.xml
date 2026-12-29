@@ -42,6 +42,8 @@
   <string name="share_destination_text">Explore %1$s with Travel Explorer.</string>
   <string name="storage_error">Could not save your changes. Please try again.</string>
   <string name="dismiss">Dismiss</string>
+  <string name="push_channel_name">Social activity</string>
+  <string name="push_channel_description">Friend requests, likes, comments and replies</string>
   <string name="location_unavailable">Location unavailable for this destination.</string>
   <string name="preferred_region_hint">Your selected region is remembered for next time.</string>
   <string name="photo_unavailable">Destination photo unavailable.</string>

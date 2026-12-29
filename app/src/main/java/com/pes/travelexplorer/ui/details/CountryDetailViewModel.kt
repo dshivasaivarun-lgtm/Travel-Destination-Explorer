@@ -19,7 +19,8 @@ sealed interface CountryDetailUiState {
 
 class CountryDetailViewModel(
     private val repository: CountryRepository = CountryRepository(),
-    private val loadCountry: suspend (String) -> Result<Country?> = repository::getCountryByCode
+    private val loadCountry: suspend (String) -> Result<Country?> = repository::getCountryByCode,
+    private val enrich: suspend (Country) -> Country = repository::enrich
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<CountryDetailUiState>(CountryDetailUiState.Loading)
@@ -38,6 +39,7 @@ class CountryDetailViewModel(
                 onSuccess = { country ->
                     if (country != null) {
                         _uiState.value = CountryDetailUiState.Success(country)
+                        _uiState.value = CountryDetailUiState.Success(enrich(country))
                     } else {
                         _uiState.value = CountryDetailUiState.Error("Country not found for code: $alpha3")
                     }

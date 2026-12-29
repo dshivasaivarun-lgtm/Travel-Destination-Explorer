@@ -26,3 +26,5 @@ Thumbs.db
 # Secrets
 .env
 secrets.properties
+app/google-services.json
+.artifacts/
