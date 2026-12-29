@@ -222,6 +222,9 @@ fun AppNavGraph() {
                 }
             }
 
+            // Account already confirmed to have a profile, so Explore checks once per account.
+            var profileCheckedFor by remember { mutableStateOf<String?>(null) }
+
             NavHost(
                 navController = navController,
                 startDestination = startRoute
@@ -348,6 +351,19 @@ fun AppNavGraph() {
                 }
 
                 composable("explore") {
+                    // Finish registration if it was interrupted before the profile was created.
+                    LaunchedEffect(Unit) {
+                        val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
+                        if (user != null && !user.isAnonymous && user.isEmailVerified && profileCheckedFor != user.uid) {
+                            when (com.pes.travelexplorer.data.repository.SocialRepository().hasOwnProfile()) {
+                                true -> profileCheckedFor = user.uid
+                                false -> navController.navigate("create_profile") {
+                                    popUpTo("explore") { inclusive = true }
+                                }
+                                null -> Unit
+                            }
+                        }
+                    }
                     HomeScreen(
                         onCountryClick = { countryCode -> navController.navigate("country_details/$countryCode") },
                         onOpenMap = { navController.navigate("map_global") },

@@ -124,6 +124,29 @@ class SocialRepository(
         }
     }
 
+    /**
+     * Whether the signed-in account has a profile, or null when that cannot be checked (offline).
+     * An account has none when registration was interrupted before the profile step.
+     */
+    suspend fun hasOwnProfile(): Boolean? = withContext(Dispatchers.IO) {
+        val uid = currentUid ?: return@withContext null
+        try {
+            firestore.collection("users").document(uid)
+                .get(com.google.firebase.firestore.Source.SERVER).await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Could not check for a profile.", e)
+            null
+        }
+    }
+
+    /** The rules refuse edits to a profile that was never created; say so instead of "permission denied". */
+    private suspend fun profileSaveError(e: Exception): Exception =
+        if (isPermissionDenied(e) && hasOwnProfile() == false) {
+            Exception("Your profile isn't set up yet. Close and reopen the app to finish creating it.")
+        } else e
+
     suspend fun reserveUsernameAndCreateProfile(
         displayName: String,
         username: String,
@@ -211,7 +234,7 @@ class SocialRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(profileSaveError(e))
         }
     }
 
@@ -229,7 +252,7 @@ class SocialRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(profileSaveError(e))
         }
     }
 
@@ -705,7 +728,7 @@ class SocialRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(profileSaveError(e))
         }
     }
 
@@ -1480,7 +1503,15 @@ class SocialRepository(
     private suspend fun refreshOwnPublicState(uid: String) {
         val profile = getProfile(uid).getOrNull() ?: return
         syncSearchIndex(profile)
-        syncOwnReviewVisibility(uid, profile.visibility)
+        // The profile is already saved, so this must not report the save as failed.
+        // repairOwnReviewVisibility retries it on a later open.
+        try {
+            syncOwnReviewVisibility(uid, profile.visibility)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Review visibility refresh failed; will retry on a later open.", e)
+        }
     }
 
     /** True when [uid]'s friends list contains the signed-in user (rules allow this read only for friends). */
