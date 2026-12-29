@@ -113,6 +113,16 @@ class PostDetailViewModel(
         if (!refused) _loadFailed.value = true
     }
 
+    fun deleteComment(commentId: String) {
+        viewModelScope.launch {
+            _message.value = null
+            repository.deleteComment(postId, commentId).fold(
+                onSuccess = { loadPostAndComments() },
+                onFailure = { _message.value = "Couldn't delete the comment. Please try again." }
+            )
+        }
+    }
+
     fun addComment(text: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
@@ -151,6 +161,7 @@ fun PostDetailScreen(
     val message by viewModel.message.collectAsState()
     var choosingAudience by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var commentToDelete by rememberSaveable { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = { ExploTopBar(title = "Post Discussion", onBack = onBack) },
@@ -252,9 +263,19 @@ fun PostDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
                             ) {
                                 ExploAvatar(emoji = comment.authorAvatarEmoji, size = 32.dp)
-                                Column(verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
                                     Text(comment.authorName.ifBlank { "Traveler" }, style = MaterialTheme.typography.titleSmall)
                                     Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                    CommentLikeButton(postId, comment.commentId)
+                                }
+                                if (comment.authorUid == viewModel.currentUid) {
+                                    IconButton(onClick = { commentToDelete = comment.commentId }) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete comment",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -277,6 +298,19 @@ fun PostDetailScreen(
         )
     }
 
+    commentToDelete?.let { commentId ->
+        ExploConfirmDialog(
+            title = "Delete comment?",
+            message = "Your comment will be permanently removed.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                commentToDelete = null
+                viewModel.deleteComment(commentId)
+            },
+            onDismiss = { commentToDelete = null }
+        )
+    }
+
     val shown = post
     if (choosingAudience && shown != null) {
         AlertDialog(
@@ -291,5 +325,49 @@ fun PostDetailScreen(
             confirmButton = {},
             dismissButton = { TextButton(onClick = { choosingAudience = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun CommentLikeButton(postId: String, commentId: String) {
+    val repository = remember { SocialRepository() }
+    val scope = rememberCoroutineScope()
+    // Null until read.
+    var likes by remember(commentId) { mutableStateOf<Pair<Int, Boolean>?>(null) }
+    var busy by remember(commentId) { mutableStateOf(false) }
+    var failed by remember(commentId) { mutableStateOf(false) }
+
+    LaunchedEffect(commentId) { likes = repository.getCommentLikes(postId, commentId).getOrNull() }
+
+    val count = likes?.first ?: 0
+    val liked = likes?.second == true
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            enabled = !busy,
+            onClick = {
+                busy = true
+                failed = false
+                scope.launch {
+                    val result = repository.setCommentLike(postId, commentId, !liked)
+                    // Read back, so the count includes other people's likes too.
+                    val latest = repository.getCommentLikes(postId, commentId).getOrNull()
+                    if (latest != null) likes = latest
+                    failed = result.isFailure
+                    busy = false
+                }
+            }
+        ) {
+            Icon(
+                imageVector = if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                contentDescription = if (liked) "Unlike comment" else "Like comment",
+                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (count > 0) {
+            Text("$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (failed) {
+            Text("  Couldn't update the like", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
     }
 }

@@ -98,6 +98,7 @@ fun CommunityScreen(
                         }) {
                             Icon(
                                 imageVector = Icons.Default.Notifications,
+                                tint = MaterialTheme.colorScheme.primary,
                                 contentDescription = if (unreadNotifications > 0) "Notifications, $unreadNotifications unread" else "Notifications"
                             )
                         }
@@ -280,12 +281,12 @@ private fun Shortcut(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)
     ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.padding(10.dp).size(Dimens.IconMd),
-                tint = MaterialTheme.colorScheme.primary
+                tint = MaterialTheme.colorScheme.onPrimary
             )
         }
         Text(
@@ -455,7 +456,7 @@ private fun LikeButton(post: SocialPost) {
             Icon(
                 imageVector = if (liked == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 contentDescription = if (liked == true) "Unlike" else "Like",
-                tint = if (liked == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.primary
             )
         }
         Text(text = "$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -468,7 +469,7 @@ private fun LikeButton(post: SocialPost) {
 @Composable
 private fun PostCount(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceXs)) {
-        Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(Dimens.IconSm), tint = MaterialTheme.colorScheme.primary)
         Text(text = "$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

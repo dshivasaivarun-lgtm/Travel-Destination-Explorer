@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.data.repository
 
+import com.google.firebase.firestore.AggregateSource
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.Flow
@@ -479,6 +480,59 @@ class SocialRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** Deletes the signed-in user's own comment and lowers the post's count with it. */
+    suspend fun deleteComment(postId: String, commentId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        try {
+            val postRef = firestore.collection("posts").document(postId)
+            val commentRef = postRef.collection("comments").document(commentId)
+            firestore.runTransaction { transaction ->
+                val count = transaction.get(postRef).getLong("commentCount") ?: 0
+                transaction.delete(commentRef)
+                transaction.update(postRef, mapOf("commentCount" to maxOf(0, count - 1), "lastDeletedCommentId" to commentId))
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Deleting a comment failed.", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun commentLikes(postId: String, commentId: String) =
+        firestore.collection("posts").document(postId).collection("comments").document(commentId).collection("likes")
+
+    /** How many people like a comment, and whether the signed-in user is one of them. */
+    suspend fun getCommentLikes(postId: String, commentId: String): Result<Pair<Int, Boolean>> = withContext(Dispatchers.IO) {
+        try {
+            val likes = commentLikes(postId, commentId)
+            val count = likes.count().get(AggregateSource.SERVER).await().count.toInt()
+            val mine = currentUid?.let { likes.document(it).get().await().exists() } == true
+            Result.success(count to mine)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setCommentLike(postId: String, commentId: String, like: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        val uid = currentUid ?: return@withContext Result.failure(Exception("Not authenticated"))
+        try {
+            val ref = commentLikes(postId, commentId).document(uid)
+            if (like) ref.set(mapOf("uid" to uid, "createdAt" to System.currentTimeMillis())).await()
+            else ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logW("Liking a comment failed.", e)
             Result.failure(e)
         }
     }

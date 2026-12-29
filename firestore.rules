@@ -95,6 +95,17 @@ service cloud.firestore {
         request.resource.data.commentCount == resource.data.get('commentCount', 0) + 1;
     }
 
+    // A comment count may fall by one only when the caller deletes their own comment,
+    // named in lastDeletedCommentId, in the same transaction.
+    function commentCounterDecremented(postId) {
+      let comment = /databases/$(database)/documents/posts/$(postId)/comments/$(request.resource.data.lastDeletedCommentId);
+      let count = resource.data.get('commentCount', 0);
+      return request.resource.data.commentCount == (count > 0 ? count - 1 : 0) &&
+        exists(comment) &&
+        !existsAfter(comment) &&
+        get(comment).data.authorUid == request.auth.uid;
+    }
+
     // -----------------------------------------------------
     // Notifications: the actor is the signed-in writer, the recipient is the one
     // the action concerns, the action is still in place, and the id is the single
@@ -575,6 +586,11 @@ service cloud.firestore {
             (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']) &&
               commentCounterIncremented()
+            ) ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['commentCount', 'lastDeletedCommentId']) &&
+              commentCounterDecremented(postId)
             )
           )
         );
@@ -631,6 +647,24 @@ service cloud.firestore {
 
         allow update, delete: if
           isDocOwner(resource.data.authorUid);
+
+        // One document per person who likes the comment; the app counts them.
+        match /likes/{likeUid} {
+
+          allow read: if canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid);
+
+          allow create: if isAuthenticated() &&
+            isEmailVerified() &&
+            likeUid == request.auth.uid &&
+            request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+            request.resource.data.uid == request.auth.uid &&
+            canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+            isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)).data.authorUid) &&
+            isNotBlocked(get(/databases/$(database)/documents/posts/$(postId)/comments/$(commentId)).data.authorUid);
+
+          allow delete: if isAuthenticated() && likeUid == request.auth.uid;
+        }
       }
     }
 
