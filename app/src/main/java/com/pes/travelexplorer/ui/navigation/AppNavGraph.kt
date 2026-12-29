@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.navigation
 
+import com.pes.travelexplorer.data.repository.CountryCatalog
 import com.pes.travelexplorer.ui.explorer.ExplorationProgressViewModel
 import com.pes.travelexplorer.ui.explorer.ExplorationProgressCard
 import com.pes.travelexplorer.ui.explorer.RegionDetailScreen
@@ -79,7 +80,7 @@ fun AppNavGraph() {
     val notificationsState by notificationsVM.state.collectAsState()
 
     val saved by wishlist.wishlist.collectAsState()
-    val savedCodes = saved.map { it.cca3 }.toSet()
+    val savedCodes = saved.map { CountryCatalog.canonicalCode(it.cca3) }.toSet()
     val tripList by trips.trips.collectAsState()
     val journalEntries by journal.entries.collectAsState()
 
@@ -88,7 +89,8 @@ fun AppNavGraph() {
     fun toggle(country: Country) {
         val code = country.detailsCode() ?: return
         if (code in savedCodes) {
-            wishlist.removeCountry(code)
+            saved.filter { CountryCatalog.canonicalCode(it.cca3) == code }
+                .forEach { wishlist.removeCountry(it.cca3) }
         } else {
             wishlist.addCountry(
                 WishlistEntity(
@@ -585,7 +587,7 @@ fun AppNavGraph() {
                     val openReview = backStackEntry.arguments?.getBoolean("openReview") ?: false
                     CountryDetailScreen(
                         countryCode = countryCode,
-                        isSaved = countryCode in savedCodes,
+                        isSaved = CountryCatalog.canonicalCode(countryCode) in savedCodes,
                         onToggleSaved = ::toggle,
                         onPlanTrip = { navController.navigate("trip_form?countryCode=$countryCode") },
                         onOpenCurrencyConverter = { navController.navigate("currency_converter") },

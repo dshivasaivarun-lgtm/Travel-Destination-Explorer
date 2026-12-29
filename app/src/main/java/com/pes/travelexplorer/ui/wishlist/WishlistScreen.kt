@@ -1,5 +1,7 @@
 package com.pes.travelexplorer.ui.wishlist
 
+import com.pes.travelexplorer.data.repository.CountryCatalog
+import com.pes.travelexplorer.ui.components.CountryFlagImage
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -24,18 +26,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-import com.bumptech.glide.integration.compose.GlideImage
 import com.pes.travelexplorer.R
 import com.pes.travelexplorer.ui.components.ExploCard
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalGlideComposeApi::class
-)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WishlistScreen(
     viewModel: WishlistViewModel,
@@ -104,14 +100,12 @@ fun WishlistScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
                             ) {
-                                if (!country.flagUrl.isNullOrBlank()) {
-                                    GlideImage(
-                                        model = country.flagUrl,
-                                        contentDescription = "${country.countryName} flag",
-                                        modifier = Modifier.size(60.dp, 40.dp),
-                                        contentScale = ContentScale.Fit
-                                    )
-                                }
+                                CountryFlagImage(
+                                    url = country.flagUrl,
+                                    emoji = CountryCatalog.find(country.cca3)?.flag?.emoji,
+                                    description = "${country.countryName} flag",
+                                    modifier = Modifier.size(60.dp, 40.dp)
+                                )
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(

@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.explorer
 
+import com.pes.travelexplorer.ui.components.CountryFlagImage
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,13 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-import com.bumptech.glide.integration.compose.GlideImage
-import com.bumptech.glide.integration.compose.placeholder
 import com.pes.travelexplorer.R
 import com.pes.travelexplorer.data.local.PreferencesManager
 import com.pes.travelexplorer.data.model.Country
@@ -157,6 +154,7 @@ fun CountryExplorerHome(
                             name = country?.names?.common ?: countryDisplayName(selected),
                             code = selected,
                             flagUrl = country?.flag?.urlPng,
+                            flagEmoji = country?.flag?.emoji,
                             onChange = { select("") }
                         )
                     }
@@ -226,7 +224,7 @@ private fun CountryPickerRow(country: Country, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
         ) {
-            Flag(country.flag?.urlPng)
+            Flag(country.flag?.urlPng, country.flag?.emoji)
             Column(Modifier.weight(1f)) {
                 Text(country.names?.common.orEmpty(), style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -240,13 +238,13 @@ private fun CountryPickerRow(country: Country, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SelectedCountryHeader(name: String, code: String, flagUrl: String?, onChange: () -> Unit) {
+private fun SelectedCountryHeader(name: String, code: String, flagUrl: String?, flagEmoji: String?, onChange: () -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd)
     ) {
-        Flag(flagUrl)
+        Flag(flagUrl, flagEmoji)
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleLarge)
             Text(code, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -255,15 +253,7 @@ private fun SelectedCountryHeader(name: String, code: String, flagUrl: String?, 
     }
 }
 
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun Flag(url: String?) {
-    GlideImage(
-        model = url?.takeIf { it.isNotBlank() },
-        contentDescription = null,
-        modifier = Modifier.size(44.dp, 30.dp),
-        contentScale = ContentScale.Fit,
-        loading = placeholder(android.R.drawable.ic_menu_gallery),
-        failure = placeholder(android.R.drawable.ic_menu_gallery)
-    )
+private fun Flag(url: String?, emoji: String?) {
+    CountryFlagImage(url, emoji, description = null, modifier = Modifier.size(44.dp, 30.dp))
 }

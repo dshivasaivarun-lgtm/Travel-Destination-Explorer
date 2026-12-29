@@ -13,6 +13,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         com.pes.travelexplorer.data.repository.RegionCache.shared.directory = java.io.File(filesDir, "regions")
+        com.pes.travelexplorer.data.repository.DeviceCountryEnrichmentCache.init(this)
         try {
             if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
                 com.google.firebase.FirebaseApp.initializeApp(this)

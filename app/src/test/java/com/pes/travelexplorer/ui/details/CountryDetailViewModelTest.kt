@@ -29,7 +29,7 @@ class CountryDetailViewModelTest {
         val first = CompletableDeferred<Result<Country?>>()
         val second = CompletableDeferred<Result<Country?>>()
         var firstCancelled = false
-        val viewModel = CountryDetailViewModel(loadCountry = { code ->
+        val viewModel = CountryDetailViewModel(enrich = { it }, loadCountry = { code ->
             if (code == "IND") {
                 try { first.await() } finally { firstCancelled = true }
             } else second.await()

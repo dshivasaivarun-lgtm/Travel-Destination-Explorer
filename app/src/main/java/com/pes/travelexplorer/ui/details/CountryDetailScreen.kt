@@ -1,5 +1,6 @@
 package com.pes.travelexplorer.ui.details
 
+import com.pes.travelexplorer.ui.components.CountryFlagImage
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
@@ -23,14 +24,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-import com.bumptech.glide.integration.compose.GlideImage
 import com.pes.travelexplorer.R
 import com.pes.travelexplorer.data.model.Country
 import com.pes.travelexplorer.data.model.Currencies
@@ -99,7 +97,6 @@ fun CountryDetailScreen(
     }
 }
 
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun CountryDetailContent(
     country: Country,
@@ -162,14 +159,12 @@ fun CountryDetailContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg)
                     ) {
-                        if (!country.flag?.urlPng.isNullOrBlank()) {
-                            GlideImage(
-                                model = country.flag?.urlPng,
-                                contentDescription = "$countryName flag",
-                                modifier = Modifier.size(70.dp, 48.dp),
-                                contentScale = ContentScale.Fit
-                            )
-                        }
+                        CountryFlagImage(
+                            url = country.flag?.urlPng,
+                            emoji = country.flag?.emoji,
+                            description = "$countryName flag",
+                            modifier = Modifier.size(70.dp, 48.dp)
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(text = countryName, style = MaterialTheme.typography.headlineSmall)
                             val official = country.names?.official.orEmpty()
@@ -273,6 +268,12 @@ fun CountryDetailContent(
                     DetailRow(
                         label = "Languages",
                         value = languagesText
+                    )
+
+                    Text(
+                        text = "Country data: mledoze/countries (ODbL 1.0)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

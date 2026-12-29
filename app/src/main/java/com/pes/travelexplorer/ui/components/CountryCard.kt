@@ -14,17 +14,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-import com.bumptech.glide.integration.compose.GlideImage
-import com.bumptech.glide.integration.compose.placeholder
 import com.pes.travelexplorer.R
 import com.pes.travelexplorer.data.model.Country
 import com.pes.travelexplorer.ui.home.detailsCode
 
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun CountryCard(
     country: Country,
@@ -56,16 +51,14 @@ fun CountryCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg)
         ) {
-            GlideImage(
-                model = country.flag?.urlPng?.takeIf { it.isNotBlank() },
-                contentDescription = stringResource(R.string.explore_flag_description, name),
+            CountryFlagImage(
+                url = country.flag?.urlPng,
+                emoji = country.flag?.emoji,
+                description = stringResource(R.string.explore_flag_description, name),
                 modifier = Modifier
                     .size(64.dp, 44.dp)
                     .clip(MaterialTheme.shapes.extraSmall)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Fit,
-                loading = placeholder(android.R.drawable.ic_menu_gallery),
-                failure = placeholder(android.R.drawable.ic_menu_gallery)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
