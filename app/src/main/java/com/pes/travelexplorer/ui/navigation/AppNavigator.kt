@@ -21,6 +21,15 @@ internal class AppNavigator(private val controller: NavHostController) {
         }
     }
 
+    /** Opens [route] on top of the open screen, for a tap outside the app such as a phone notification. */
+    fun openFromOutside(route: String) {
+        try {
+            controller.navigate(route) { launchSingleTop = true }
+        } catch (e: IllegalArgumentException) {
+            Log.e("AppNavigator", "Cannot open $route", e)
+        }
+    }
+
     /** Closes [screen], unless it is the only one, which would leave the app blank. */
     fun close(screen: NavBackStackEntry): Boolean =
         isOnTop(screen) && controller.previousBackStackEntry != null && controller.popBackStack()

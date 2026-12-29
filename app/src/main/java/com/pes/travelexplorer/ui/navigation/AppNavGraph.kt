@@ -54,6 +54,7 @@ import com.pes.travelexplorer.ui.states.StateScreen
 import com.pes.travelexplorer.ui.tourist.TouristPlacesScreen
 import com.pes.travelexplorer.ui.trips.*
 import com.pes.travelexplorer.ui.wishlist.*
+import kotlinx.coroutines.launch
 
 private data class NavDestinationInfo(
     val route: String,
@@ -83,6 +84,8 @@ fun AppNavGraph() {
     val journalEntries by journal.entries.collectAsState()
 
     var showExitConfirmation by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var signingOut by remember { mutableStateOf(false) }
 
     fun toggle(country: Country) {
         val code = country.detailsCode() ?: return
@@ -113,6 +116,24 @@ fun AppNavGraph() {
 
     val showBottomBar = showsBottomBar(currentRoute)
 
+    // Asked inside the app, not on the sign-in screens.
+    AskForPhoneNotifications(signedIn = notificationsState.uid != null && currentRoute != null && !isAuthRoute(currentRoute))
+
+    // A tapped phone notification opens the screen the same row in the list would open.
+    val pushLink by com.pes.travelexplorer.data.push.PushLinks.pending.collectAsState()
+    LaunchedEffect(pushLink, currentRoute) {
+        val link = pushLink ?: return@LaunchedEffect
+        if (currentRoute == null) return@LaunchedEffect
+        com.pes.travelexplorer.data.push.PushLinks.pending.value = null
+        val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
+            ?.takeUnless { it.isAnonymous }
+        // Not for another account, and not over signing in or setting up a profile.
+        if (isAuthRoute(currentRoute) || user == null ||
+            !com.pes.travelexplorer.data.push.opensFor(link, user.uid, user.isEmailVerified)
+        ) return@LaunchedEffect
+        notificationsVM.markOpened(user.uid, link.notificationId)
+        nav.openFromOutside(link.route)
+    }
     // The tab the open screen was reached from, so a country opened from Wishlist stays in Wishlist.
     val selectedTab = remember(entry) { nav.selectedTab() }
 
@@ -402,10 +423,15 @@ fun AppNavGraph() {
                         onEditProfile = { nav.open(from, "edit_profile") },
                         onSignIn = { nav.open(from, "login") },
                         onLogout = {
-                            try {
-                                com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
-                            } catch (_: Exception) {}
-                            nav.resetTo("login")
+                            // This phone stops receiving the account's notifications before it signs out.
+                            if (!signingOut) {
+                                signingOut = true
+                                scope.launch {
+                                    com.pes.travelexplorer.data.push.PushTokens.signOut(context)
+                                    signingOut = false
+                                    nav.resetTo("login")
+                                }
+                            }
                         },
                         onBack = { nav.close(from) },
                         explorationProgress = {

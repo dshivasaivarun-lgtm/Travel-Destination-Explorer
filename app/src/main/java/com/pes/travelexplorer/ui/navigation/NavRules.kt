@@ -10,6 +10,9 @@ internal val TOP_LEVEL_ROUTES = listOf(HOME_ROUTE, "community", "wishlist", "tri
 
 private val AUTH_ROUTES = setOf("welcome", "login", "register", "forgot", "email_verification", "set_password", "create_profile")
 
+/** Signing in or setting up an account; nothing else may open on top of these. */
+internal fun isAuthRoute(route: String?): Boolean = route in AUTH_ROUTES
+
 /** Signing in and full-screen forms have no bottom bar. */
 internal fun showsBottomBar(route: String?): Boolean =
     route != null && route !in AUTH_ROUTES && !route.startsWith("trip_form") && !route.startsWith("country_explorer")

@@ -78,6 +78,7 @@ fun NotificationsScreen(
                 verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)
             ) {
                 state.message?.let { item { SocialMessage(it, isError = true) } }
+                if (state.uid != null) item { PhoneNotificationsOffCard() }
                 if (state.offline && state.items.isNotEmpty()) {
                     item { SocialMessage("You're offline. Showing saved notifications.") }
                 }

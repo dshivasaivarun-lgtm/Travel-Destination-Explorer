@@ -411,6 +411,26 @@ service cloud.firestore {
 
 
       // ---------------------------------------------
+      // Device tokens for phone notifications
+      // One document per installed copy of the app. Only the owner reads or
+      // writes them; nobody can look up another account's phones. A sender
+      // reads them with server credentials, which these rules do not apply to.
+      // ---------------------------------------------
+
+      match /deviceTokens/{deviceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isEmailVerified() &&
+          request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+          request.resource.data.keys().hasAll(['token', 'platform', 'updatedAt']) &&
+          request.resource.data.token is string &&
+          request.resource.data.token.size() > 0 &&
+          request.resource.data.token.size() <= 4096 &&
+          request.resource.data.platform == 'android' &&
+          request.resource.data.updatedAt is number;
+      }
+
+
+      // ---------------------------------------------
       // Friends
       // ---------------------------------------------
 

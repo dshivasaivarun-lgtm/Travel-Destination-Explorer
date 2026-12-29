@@ -126,6 +126,15 @@ class NotificationsViewModel(
     fun markRead(item: NotificationItem) =
         act("Couldn't mark it as read.") { source.markNotificationsRead(it, item.ids) }
 
+    /**
+     * The phone notification for [notificationId] was tapped, so the same event in the list
+     * counts as read. A failure is not reported: the list still shows it as unread.
+     */
+    fun markOpened(uid: String, notificationId: String) {
+        if (notificationId.isBlank()) return
+        viewModelScope.launch { source.markNotificationsRead(uid, listOf(notificationId)) }
+    }
+
     fun markAllRead() = act("Couldn't mark all as read.") { source.markAllNotificationsRead(it) }
 
     fun delete(item: NotificationItem) = act("Couldn't delete the notification.") { source.deleteNotifications(it, item.ids) }
