@@ -532,6 +532,14 @@ service cloud.firestore {
     } // END USERS
 
 
+    // Sent requests: a sender may list their own requests across all recipients.
+    // They can already read each of these documents individually.
+    match /{path=**}/friendRequests/{requestId} {
+      allow list: if isAuthenticated() &&
+        resource.data.senderUid == request.auth.uid;
+    }
+
+
     // =====================================================
     // 3. COMMUNITY POSTS, LIKES AND COMMENTS
     // =====================================================

@@ -752,17 +752,16 @@ class SocialRepository(
         }
     }
 
+    /** A request is stored under its recipient, so sent ones are found across all recipients. */
     suspend fun getOutgoingRequests(uid: String): Result<List<FriendRequest>> = withContext(Dispatchers.IO) {
         try {
-            val snapshot = firestore.collection("users").document(uid)
-                .collection("friendRequests")
+            val snapshot = firestore.collectionGroup("friendRequests")
+                .whereEqualTo("senderUid", uid)
                 .whereEqualTo("status", "PENDING")
                 .limit(50)
                 .get()
                 .await()
-            val list = snapshot.toObjects(FriendRequest::class.java)
-                .filter { it.senderUid == uid }
-            Result.success(list)
+            Result.success(snapshot.toObjects(FriendRequest::class.java).sortedByDescending { it.createdAt })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

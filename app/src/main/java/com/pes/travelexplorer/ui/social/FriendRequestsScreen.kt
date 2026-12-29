@@ -25,6 +25,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pes.travelexplorer.data.model.FriendRequest
+import com.pes.travelexplorer.data.model.UserProfile
 import com.pes.travelexplorer.data.repository.SocialRepository
 import com.pes.travelexplorer.ui.components.ExploCard
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,10 @@ class FriendRequestsViewModel(
 
     private val _outgoing = MutableStateFlow<List<FriendRequest>>(emptyList())
     val outgoing: StateFlow<List<FriendRequest>> = _outgoing.asStateFlow()
+
+    /** People the sent requests went to, by uid. */
+    private val _recipients = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    val recipients: StateFlow<Map<String, UserProfile>> = _recipients.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -57,7 +62,12 @@ class FriendRequestsViewModel(
             val uid = repository.currentUid
             if (uid != null) {
                 repository.getIncomingRequests(uid).onSuccess { _incoming.value = it }
-                repository.getOutgoingRequests(uid).onSuccess { _outgoing.value = it }
+                repository.getOutgoingRequests(uid).onSuccess { sent ->
+                    _outgoing.value = sent
+                    _recipients.value = sent.map { it.receiverUid }.distinct()
+                        .mapNotNull { id -> repository.getProfile(id).getOrNull()?.let { id to it } }
+                        .toMap()
+                }.onFailure { _message.value = "Couldn't load sent requests. Please try again." }
             }
             _loading.value = false
         }
@@ -99,6 +109,7 @@ fun FriendRequestsScreen(
 ) {
     val incoming by viewModel.incoming.collectAsState()
     val outgoing by viewModel.outgoing.collectAsState()
+    val recipients by viewModel.recipients.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
 
@@ -146,6 +157,7 @@ fun FriendRequestsScreen(
                     }
                 } else {
                     items(list, key = { it.id }) { req ->
+                        val recipient = recipients[req.receiverUid]
                         ExploCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
@@ -154,14 +166,19 @@ fun FriendRequestsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ExploAvatar(emoji = if (selectedTab == 0) req.senderAvatarEmoji else "✉️", size = 44.dp)
+                                ExploAvatar(emoji = if (selectedTab == 0) req.senderAvatarEmoji else recipient?.safeAvatarEmoji() ?: "✉️", size = 44.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (selectedTab == 0) req.senderName.ifBlank { "Traveler" } else "Waiting for response",
+                                        text = if (selectedTab == 0) req.senderName.ifBlank { "Traveler" } else recipient?.displayName.orEmpty().ifBlank { "Traveler" },
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        text = if (selectedTab == 0) "@${req.senderUsername.ifBlank { "user" }}" else "Sent to traveler",
+                                        text = if (selectedTab == 0) "@${req.senderUsername.ifBlank { "user" }}" else {
+                                            listOfNotNull(
+                                                recipient?.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
+                                                "Waiting for response"
+                                            ).joinToString(" · ")
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
