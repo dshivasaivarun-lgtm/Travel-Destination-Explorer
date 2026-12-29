@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.Alignment
 import com.pes.travelexplorer.ui.components.ExploConfirmDialog
+import com.pes.travelexplorer.ui.components.ExploErrorState
+import com.pes.travelexplorer.ui.components.ExploTopBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -23,7 +25,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -53,9 +54,6 @@ import com.pes.travelexplorer.ui.states.StateScreen
 import com.pes.travelexplorer.ui.tourist.TouristPlacesScreen
 import com.pes.travelexplorer.ui.trips.*
 import com.pes.travelexplorer.ui.wishlist.*
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 private data class NavDestinationInfo(
     val route: String,
@@ -104,23 +102,19 @@ fun AppNavGraph() {
         }
     }
 
-    fun openRegion(countryCode: String, regionId: String) {
-        val encodedId = URLEncoder.encode(regionId, StandardCharsets.UTF_8.toString())
-        navController.navigate("region/$countryCode/$encodedId")
-    }
-
+    val nav = remember(navController) { AppNavigator(navController) }
     val entry by navController.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
 
-    if (currentRoute == "explore" || currentRoute == "login" || currentRoute == "welcome") {
-        BackHandler {
-            showExitConfirmation = true
-        }
-    }
+    // Back on the first screen asks before leaving the app. Placed before the NavHost, so a
+    // screen's own back handling comes first.
+    val atFirstScreen = remember(entry) { nav.isFirstScreen() }
+    BackHandler(enabled = atFirstScreen) { showExitConfirmation = true }
 
-    val authRoutes = listOf("welcome", "login", "register", "forgot", "email_verification", "set_password", "create_profile")
-    val showBottomBar = currentRoute != null && currentRoute !in authRoutes &&
-        !currentRoute.startsWith("trip_form") && !currentRoute.startsWith("country_explorer")
+    val showBottomBar = showsBottomBar(currentRoute)
+
+    // The tab the open screen was reached from, so a country opened from Wishlist stays in Wishlist.
+    val selectedTab = remember(entry) { nav.selectedTab() }
 
     val bottomNavDestinations = listOf(
         NavDestinationInfo("explore", "Explore", Icons.Default.Explore),
@@ -130,16 +124,6 @@ fun AppNavGraph() {
         NavDestinationInfo("journal", "Journal", Icons.Default.Book)
     )
 
-    val communityRoutes = listOf(
-        "find_friends", "friends", "friend_requests", "friends_activity", "privacy_settings",
-        "notifications", "review/{reviewId}", "post_detail/{postId}", "user_profile/{userId}"
-    )
-    val exploreRoutes = listOf("country_details", "states", "cities", "region", "tourist_places", "map", "currency_converter")
-
-    val openReview = { reviewId: String ->
-        navController.navigate("review/" + URLEncoder.encode(reviewId, StandardCharsets.UTF_8.toString()).replace("+", "%20"))
-    }
-
     Scaffold(
         bottomBar = {
             if (showBottomBar) {
@@ -148,21 +132,9 @@ fun AppNavGraph() {
                     tonalElevation = 0.dp
                 ) {
                     bottomNavDestinations.forEach { dest ->
-                        // Child screens keep their parent tab highlighted.
-                        val isSelected = currentRoute == dest.route ||
-                            (dest.route == "community" && currentRoute in communityRoutes) ||
-                            (dest.route == "explore" && exploreRoutes.any { currentRoute?.startsWith(it) == true })
                         NavigationBarItem(
-                            selected = isSelected,
-                            onClick = {
-                                navController.navigate(dest.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            selected = dest.route == selectedTab,
+                            onClick = { nav.selectTab(dest.route) },
                             icon = { Icon(imageVector = dest.icon, contentDescription = null) },
                             label = {
                                 Text(
@@ -233,35 +205,31 @@ fun AppNavGraph() {
                 navController = navController,
                 startDestination = startRoute
             ) {
-                composable("welcome") {
+                composable("welcome") { from ->
                     WelcomeScreen(
-                        onNavigateLogin = { navController.navigate("login") },
-                        onNavigateRegister = { navController.navigate("register") },
+                        onNavigateLogin = { nav.open(from, "login") },
+                        onNavigateRegister = { nav.open(from, "register") },
                         onContinueAsGuest = {
                             try {
                                 com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
                             } catch (_: Exception) {}
-                            navController.navigate("explore") {
-                                popUpTo("welcome") { inclusive = true }
-                            }
+                            nav.resetTo("explore")
                         }
                     )
                 }
 
-                composable("login") {
+                composable("login") { from ->
                     val authVM: AuthViewModel = viewModel()
                     val authState by authVM.uiState.collectAsState()
                     LoginScreen(
                         onLogin = { email, pass -> authVM.login(email, pass) },
-                        onNavigateRegister = { authVM.clearState(); navController.navigate("register") },
-                        onNavigateForgot = { authVM.clearState(); navController.navigate("forgot") },
+                        onNavigateRegister = { authVM.clearState(); nav.open(from, "register") },
+                        onNavigateForgot = { authVM.clearState(); nav.open(from, "forgot") },
                         onContinueAsGuest = {
                             try {
                                 com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
                             } catch (_: Exception) {}
-                            navController.navigate("explore") {
-                                popUpTo("login") { inclusive = true }
-                            }
+                            nav.resetTo("explore")
                         },
                         errorMessage = (authState as? AuthUiState.Error)?.message,
                         loading = authState is AuthUiState.Loading
@@ -270,25 +238,20 @@ fun AppNavGraph() {
                         val user = (authState as AuthUiState.Success).user
                         LaunchedEffect(user) {
                             authVM.clearState()
-                            if (user != null && !user.isEmailVerified && !user.isAnonymous) {
-                                navController.navigate("email_verification") {
-                                    popUpTo("login") { inclusive = true }
-                                }
-                            } else {
-                                navController.navigate("explore") {
-                                    popUpTo("login") { inclusive = true }
-                                }
-                            }
+                            // Screens the guest had open are not kept for the account.
+                            nav.resetTo(
+                                if (user != null && !user.isEmailVerified && !user.isAnonymous) "email_verification" else "explore"
+                            )
                         }
                     }
                 }
 
-                composable("register") {
+                composable("register") { from ->
                     val authVM: AuthViewModel = viewModel()
                     val authState by authVM.uiState.collectAsState()
                     RegisterScreen(
                         onSendVerification = { name, email -> authVM.initiateRegistration(name, email) },
-                        onBack = { navController.popBackStack() },
+                        onBack = { nav.close(from) },
                         errorMessage = (authState as? AuthUiState.Error)?.message,
                         loading = authState is AuthUiState.Loading
                     )
@@ -296,9 +259,8 @@ fun AppNavGraph() {
                         val user = (authState as AuthUiState.Success).user
                         LaunchedEffect(user) {
                             authVM.clearState()
-                            navController.navigate("email_verification") {
-                                popUpTo("register") { inclusive = true }
-                            }
+                            // The account exists now, so Back no longer leads to the sign-in form.
+                            nav.resetTo("email_verification")
                         }
                     }
                 }
@@ -307,16 +269,8 @@ fun AppNavGraph() {
                     val authVM: AuthViewModel = viewModel()
                     EmailVerificationScreen(
                         viewModel = authVM,
-                        onVerifiedSuccess = {
-                            navController.navigate("set_password") {
-                                popUpTo("email_verification") { inclusive = true }
-                            }
-                        },
-                        onLogout = {
-                            navController.navigate("login") {
-                                popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
-                            }
-                        }
+                        onVerifiedSuccess = { nav.resetTo("set_password") },
+                        onLogout = { nav.resetTo("login") }
                     )
                 }
 
@@ -324,54 +278,44 @@ fun AppNavGraph() {
                     val authVM: AuthViewModel = viewModel()
                     SetPasswordScreen(
                         viewModel = authVM,
-                        onPasswordSetSuccess = {
-                            navController.navigate("create_profile") {
-                                popUpTo("set_password") { inclusive = true }
-                            }
-                        }
+                        onPasswordSetSuccess = { nav.resetTo("create_profile") }
                     )
                 }
 
                 composable("create_profile") {
                     CreateProfileScreen(
-                        onProfileCreated = {
-                            navController.navigate("explore") {
-                                popUpTo("create_profile") { inclusive = true }
-                            }
-                        }
+                        onProfileCreated = { nav.resetTo("explore") }
                     )
                 }
 
-                composable("forgot") {
+                composable("forgot") { from ->
                     val authVM: AuthViewModel = viewModel()
                     val authState by authVM.uiState.collectAsState()
                     ForgotPasswordScreen(
                         onSendReset = { email -> authVM.sendPasswordReset(email) },
-                        onBack = { navController.popBackStack() },
+                        onBack = { nav.close(from) },
                         errorMessage = (authState as? AuthUiState.Error)?.message,
                         successSent = authState is AuthUiState.PasswordResetSent,
                         loading = authState is AuthUiState.Loading
                     )
                 }
 
-                composable("explore") {
+                composable("explore") { from ->
                     // Finish registration if it was interrupted before the profile was created.
                     LaunchedEffect(Unit) {
                         val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
                         if (user != null && !user.isAnonymous && user.isEmailVerified && profileCheckedFor != user.uid) {
                             when (com.pes.travelexplorer.data.repository.SocialRepository().hasOwnProfile()) {
                                 true -> profileCheckedFor = user.uid
-                                false -> navController.navigate("create_profile") {
-                                    popUpTo("explore") { inclusive = true }
-                                }
+                                false -> nav.resetTo("create_profile")
                                 null -> Unit
                             }
                         }
                     }
                     HomeScreen(
-                        onCountryClick = { countryCode -> navController.navigate("country_details/$countryCode") },
-                        onOpenMap = { navController.navigate("map_global") },
-                        onOpenProfile = { navController.navigate("profile") },
+                        onCountryClick = { countryCode -> nav.open(from, Routes.country(countryCode)) },
+                        onOpenMap = { nav.open(from, "map_global") },
+                        onOpenProfile = { nav.open(from, "profile") },
                         savedCodes = savedCodes,
                         onToggleSaved = ::toggle,
                         countryExplorer = { countriesState, onRetry, modeSwitcher ->
@@ -383,9 +327,9 @@ fun AppNavGraph() {
                                 progressViewModel = explorationVM,
                                 journalCodes = journalEntries.map { it.cca3 },
                                 tripCodes = tripList.map { it.destinationCountryCode },
-                                onOpenRegion = ::openRegion,
-                                onOpenMap = { navController.navigate("map_global") },
-                                onOpenProfile = { navController.navigate("profile") }
+                                onOpenRegion = { countryCode, regionId -> nav.open(from, Routes.region(countryCode, regionId)) },
+                                onOpenMap = { nav.open(from, "map_global") },
+                                onOpenProfile = { nav.open(from, "profile") }
                             )
                         }
                     )
@@ -397,75 +341,73 @@ fun AppNavGraph() {
                         navArgument("countryCode") { type = NavType.StringType },
                         navArgument("regionId") { type = NavType.StringType }
                     )
-                ) { backStackEntry ->
+                ) { from ->
                     RegionDetailScreen(
-                        countryCode = backStackEntry.arguments?.getString("countryCode").orEmpty(),
-                        regionId = backStackEntry.arguments?.getString("regionId").orEmpty(),
+                        countryCode = from.arguments?.getString("countryCode").orEmpty(),
+                        regionId = from.arguments?.getString("regionId").orEmpty(),
                         viewModel = viewModel(factory = factory),
-                        onBack = { navController.popBackStack() }
+                        onBack = { nav.close(from) }
                     )
                 }
 
-                composable("map_global") {
+                composable("map_global") { from ->
                     GlobalTravelMapScreen(
                         wishlist = saved,
                         visitedList = journalEntries,
                         trips = tripList,
-                        onCountryClick = { countryCode -> navController.navigate("country_details/$countryCode") },
-                        onBack = { navController.popBackStack() }
+                        onCountryClick = { countryCode -> nav.open(from, Routes.country(countryCode)) },
+                        onBack = { nav.close(from) }
                     )
                 }
 
-                composable("wishlist") {
+                composable("wishlist") { from ->
                     WishlistScreen(
                         viewModel = wishlist,
-                        onCountryClick = { navController.navigate("country_details/$it") },
-                        onPlanTrip = { navController.navigate("trip_form?countryCode=$it") },
-                        onOpenProfile = { navController.navigate("profile") }
+                        onCountryClick = { nav.open(from, Routes.country(it)) },
+                        onPlanTrip = { nav.open(from, Routes.newTrip(it)) },
+                        onOpenProfile = { nav.open(from, "profile") }
                     )
                 }
 
-                composable("trips") {
+                composable("trips") { from ->
                     TripsScreen(
                         viewModel = trips,
-                        onAddTrip = { navController.navigate("trip_form") },
-                        onEditTrip = { navController.navigate("trip_form?tripId=$it") },
-                        onOpenProfile = { navController.navigate("profile") }
+                        onAddTrip = { nav.open(from, "trip_form") },
+                        onEditTrip = { nav.open(from, Routes.editTrip(it)) },
+                        onOpenProfile = { nav.open(from, "profile") }
                     )
                 }
 
-                composable("journal") {
+                composable("journal") { from ->
                     JournalScreen(
                         viewModel = journal,
                         savedDestinations = saved,
-                        onCountryClick = { countryCode -> navController.navigate("country_details/$countryCode") },
-                        onOpenProfile = { navController.navigate("profile") }
+                        onCountryClick = { countryCode -> nav.open(from, Routes.country(countryCode)) },
+                        onOpenProfile = { nav.open(from, "profile") }
                     )
                 }
 
-                composable("currency_converter") {
+                composable("currency_converter") { from ->
                     CurrencyConverterScreen(
-                        onBack = { navController.popBackStack() }
+                        onBack = { nav.close(from) }
                     )
                 }
 
-                composable("profile") {
+                composable("profile") { from ->
                     ProfileScreen(
                         visitedList = journalEntries,
                         wishlist = saved,
                         trips = tripList,
-                        onOpenPost = { postId -> navController.navigate("post_detail/$postId") },
-                        onEditProfile = { navController.navigate("edit_profile") },
-                        onSignIn = { navController.navigate("login") },
+                        onOpenPost = { postId -> nav.open(from, Routes.post(postId)) },
+                        onEditProfile = { nav.open(from, "edit_profile") },
+                        onSignIn = { nav.open(from, "login") },
                         onLogout = {
                             try {
                                 com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
                             } catch (_: Exception) {}
-                            navController.navigate("login") {
-                                popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
-                            }
+                            nav.resetTo("login")
                         },
-                        onBack = { navController.popBackStack() },
+                        onBack = { nav.close(from) },
                         explorationProgress = {
                             ExplorationProgressCard(
                                 explorationVM,
@@ -476,85 +418,85 @@ fun AppNavGraph() {
                     )
                 }
 
-                composable("community") {
+                composable("community") { from ->
                     CommunityScreen(
-                        onOpenFindFriends = { navController.navigate("find_friends") },
-                        onOpenFriends = { navController.navigate("friends") },
-                        onOpenFriendRequests = { navController.navigate("friend_requests") },
-                        onOpenFriendsActivity = { navController.navigate("friends_activity") },
-                        onOpenPrivacySettings = { navController.navigate("privacy_settings") },
+                        onOpenFindFriends = { nav.open(from, "find_friends") },
+                        onOpenFriends = { nav.open(from, "friends") },
+                        onOpenFriendRequests = { nav.open(from, "friend_requests") },
+                        onOpenFriendsActivity = { nav.open(from, "friends_activity") },
+                        onOpenPrivacySettings = { nav.open(from, "privacy_settings") },
                         unreadNotifications = notificationsState.unread,
-                        onOpenNotifications = { navController.navigate("notifications") },
-                        onOpenProfile = { navController.navigate("profile") },
-                        onOpenPostDetail = { postId -> navController.navigate("post_detail/$postId") },
-                        onOpenReview = openReview
+                        onOpenNotifications = { nav.open(from, "notifications") },
+                        onOpenProfile = { nav.open(from, "profile") },
+                        onOpenPostDetail = { postId -> nav.open(from, Routes.post(postId)) },
+                        onOpenReview = { nav.open(from, Routes.review(it)) }
                     )
                 }
 
-                composable("find_friends") {
-                    FindFriendsScreen(onBack = { navController.popBackStack() })
+                composable("find_friends") { from ->
+                    FindFriendsScreen(onBack = { nav.close(from) })
                 }
 
-                composable("friends") {
+                composable("friends") { from ->
                     FriendsScreen(
-                        onBack = { navController.popBackStack() },
-                        onOpenProfile = { uid -> navController.navigate("user_profile/$uid") }
+                        onBack = { nav.close(from) },
+                        onOpenProfile = { uid -> nav.open(from, Routes.user(uid)) }
                     )
                 }
 
-                composable("friend_requests") {
-                    FriendRequestsScreen(onBack = { navController.popBackStack() })
+                composable("friend_requests") { from ->
+                    FriendRequestsScreen(onBack = { nav.close(from) })
                 }
 
-                composable("privacy_settings") {
-                    PrivacySettingsScreen(onBack = { navController.popBackStack() })
+                composable("privacy_settings") { from ->
+                    PrivacySettingsScreen(onBack = { nav.close(from) })
                 }
 
-                composable("friends_activity") {
+                composable("friends_activity") { from ->
                     FriendsActivityScreen(
-                        onBack = { navController.popBackStack() },
-                        onPostClick = { postId -> navController.navigate("post_detail/$postId") }
+                        onBack = { nav.close(from) },
+                        onPostClick = { postId -> nav.open(from, Routes.post(postId)) }
                     )
                 }
 
                 composable(
                     route = "user_profile/{userId}",
                     arguments = listOf(navArgument("userId") { type = NavType.StringType })
-                ) { backStackEntry ->
-                    val userId = backStackEntry.arguments?.getString("userId") ?: ""
-                    UserProfileScreen(userId = userId, onBack = { navController.popBackStack() })
+                ) { from ->
+                    val userId = from.arguments?.getString("userId") ?: ""
+                    UserProfileScreen(userId = userId, onBack = { nav.close(from) })
                 }
 
                 composable(
                     route = "post_detail/{postId}",
                     arguments = listOf(navArgument("postId") { type = NavType.StringType })
-                ) { backStackEntry ->
-                    val postId = backStackEntry.arguments?.getString("postId") ?: ""
-                    PostDetailScreen(postId = postId, onBack = { navController.popBackStack() })
+                ) { from ->
+                    val postId = from.arguments?.getString("postId") ?: ""
+                    PostDetailScreen(postId = postId, onBack = { nav.close(from) })
                 }
 
-                composable("edit_profile") {
+                composable("edit_profile") { from ->
                     EditProfileScreen(
-                        onBack = { navController.popBackStack() },
-                        onOpenPrivacy = { navController.navigate("privacy_settings") }
+                        onBack = { nav.close(from) },
+                        onOpenPrivacy = { nav.open(from, "privacy_settings") }
                     )
                 }
 
-                composable("notifications") {
+                composable("notifications") { from ->
                     NotificationsScreen(
                         viewModel = notificationsVM,
-                        onBack = { navController.popBackStack() },
-                        onOpen = { route -> navController.navigate(route) }
+                        onBack = { nav.close(from) },
+                        onOpen = { route -> nav.open(from, route) }
                     )
                 }
 
                 composable(
                     route = "review/{reviewId}",
                     arguments = listOf(navArgument("reviewId") { type = NavType.StringType })
-                ) { backStackEntry ->
+                ) { from ->
                     ReviewDetailScreen(
-                        reviewId = backStackEntry.arguments?.getString("reviewId").orEmpty(),
-                        onBack = { navController.popBackStack() }
+                        reviewId = from.arguments?.getString("reviewId").orEmpty(),
+                        onBack = { nav.close(from) }
                     )
                 }
 
@@ -564,16 +506,15 @@ fun AppNavGraph() {
                         navArgument("countryCode") { type = NavType.StringType },
                         navArgument("countryName") { type = NavType.StringType }
                     )
-                ) { backStackEntry ->
-                    val countryCode = backStackEntry.arguments?.getString("countryCode") ?: "IN"
-                    val encodedName = backStackEntry.arguments?.getString("countryName") ?: "India"
-                    val countryName = URLDecoder.decode(encodedName, StandardCharsets.UTF_8.toString())
+                ) { from ->
+                    val countryCode = from.arguments?.getString("countryCode") ?: "IN"
+                    val countryName = from.arguments?.getString("countryName") ?: "India"
                     CountryExplorerScreen(
                         countryCode = countryCode,
                         countryName = countryName,
                         viewModel = countryExplorerVM,
-                        onBackClick = { navController.popBackStack() },
-                        onOpenRegion = { openRegion(countryCode, it) }
+                        onBackClick = { nav.close(from) },
+                        onOpenRegion = { nav.open(from, Routes.region(countryCode, it)) }
                     )
                 }
 
@@ -583,17 +524,17 @@ fun AppNavGraph() {
                         navArgument("tripId") { type = NavType.IntType; defaultValue = -1 },
                         navArgument("countryCode") { type = NavType.StringType; defaultValue = "" }
                     )
-                ) { formEntry ->
+                ) { from ->
                     TripFormRoute(
                         trips,
-                        formEntry.arguments?.getInt("tripId") ?: -1,
-                        formEntry.arguments?.getString("countryCode").orEmpty(),
+                        from.arguments?.getInt("tripId") ?: -1,
+                        from.arguments?.getString("countryCode").orEmpty(),
                         saved,
+                        // A saved trip is shown in the Trips tab.
                         onSaved = {
-                            navController.popBackStack()
-                            navController.navigate("trips") { launchSingleTop = true }
+                            if (nav.close(from) && navController.currentDestination?.route != "trips") nav.showTab("trips")
                         },
-                        onCancel = { navController.popBackStack() }
+                        onCancel = { nav.close(from) }
                     )
                 }
 
@@ -603,37 +544,32 @@ fun AppNavGraph() {
                         navArgument("countryCode") { type = NavType.StringType },
                         navArgument("openReview") { type = NavType.BoolType; defaultValue = false }
                     )
-                ) { backStackEntry ->
-                    val countryCode = backStackEntry.arguments?.getString("countryCode") ?: "IND"
-                    val startReview = backStackEntry.arguments?.getBoolean("openReview") ?: false
+                ) { from ->
+                    val countryCode = from.arguments?.getString("countryCode") ?: "IND"
+                    val startReview = from.arguments?.getBoolean("openReview") ?: false
                     CountryDetailScreen(
                         countryCode = countryCode,
                         isSaved = CountryCatalog.canonicalCode(countryCode) in savedCodes,
                         onToggleSaved = ::toggle,
-                        onPlanTrip = { navController.navigate("trip_form?countryCode=$countryCode") },
-                        onOpenCurrencyConverter = { navController.navigate("currency_converter") },
-                        onBackClick = { navController.popBackStack() },
-                        onViewStatesClick = { alpha2 ->
-                            navController.navigate("states/$alpha2")
-                        },
+                        onPlanTrip = { nav.open(from, Routes.newTrip(countryCode)) },
+                        onOpenCurrencyConverter = { nav.open(from, "currency_converter") },
+                        onBackClick = { nav.close(from) },
+                        onViewStatesClick = { alpha2 -> nav.open(from, Routes.states(alpha2)) },
                         initialOpenReview = startReview,
-                        onOpenReview = openReview
+                        onOpenReview = { nav.open(from, Routes.review(it)) }
                     )
                 }
 
                 composable(
                     route = "states/{countryCode}",
                     arguments = listOf(navArgument("countryCode") { type = NavType.StringType })
-                ) { backStackEntry ->
-                    val countryCode = backStackEntry.arguments?.getString("countryCode") ?: "IN"
+                ) { from ->
+                    val countryCode = from.arguments?.getString("countryCode") ?: "IN"
                     StateScreen(
                         countryCode = countryCode,
-                        onStateClick = { admin1Id, stateName ->
-                            val encodedName = URLEncoder.encode(stateName, StandardCharsets.UTF_8.toString())
-                            navController.navigate("cities/$countryCode/$admin1Id/$encodedName")
-                        },
-                        onBackClick = { navController.popBackStack() },
-                        onOpenReview = openReview
+                        onStateClick = { admin1Id, stateName -> nav.open(from, Routes.cities(countryCode, admin1Id, stateName)) },
+                        onBackClick = { nav.close(from) },
+                        onOpenReview = { nav.open(from, Routes.review(it)) }
                     )
                 }
 
@@ -644,21 +580,17 @@ fun AppNavGraph() {
                         navArgument("admin1Id") { type = NavType.StringType },
                         navArgument("stateName") { type = NavType.StringType }
                     )
-                ) { backStackEntry ->
-                    val countryCode = backStackEntry.arguments?.getString("countryCode") ?: "IN"
-                    val admin1Id = backStackEntry.arguments?.getString("admin1Id") ?: ""
-                    val encodedName = backStackEntry.arguments?.getString("stateName") ?: "State"
-                    val stateName = URLDecoder.decode(encodedName, StandardCharsets.UTF_8.toString())
+                ) { from ->
+                    val countryCode = from.arguments?.getString("countryCode") ?: "IN"
+                    val admin1Id = from.arguments?.getString("admin1Id") ?: ""
+                    val stateName = from.arguments?.getString("stateName") ?: "State"
                     CityScreen(
                         countryCode = countryCode,
                         admin1Id = admin1Id,
                         stateName = stateName,
-                        onBackClick = { navController.popBackStack() },
-                        onTouristPlacesClick = { cityName, lat, lon ->
-                            val encodedCity = URLEncoder.encode(cityName, StandardCharsets.UTF_8.toString())
-                            navController.navigate("tourist_places/$encodedCity/$lat/$lon")
-                        },
-                        onOpenReview = openReview
+                        onBackClick = { nav.close(from) },
+                        onTouristPlacesClick = { cityName, lat, lon -> nav.open(from, Routes.touristPlaces(cityName, lat, lon)) },
+                        onOpenReview = { nav.open(from, Routes.review(it)) }
                     )
                 }
 
@@ -669,25 +601,22 @@ fun AppNavGraph() {
                         navArgument("lat") { type = NavType.StringType },
                         navArgument("lon") { type = NavType.StringType }
                     )
-                ) { backStackEntry ->
-                    val encodedCity = backStackEntry.arguments?.getString("cityName") ?: "City"
-                    val cityName = URLDecoder.decode(encodedCity, StandardCharsets.UTF_8.toString())
-                    val lat = backStackEntry.arguments?.getString("lat")?.toDoubleOrNull()
-                    val lon = backStackEntry.arguments?.getString("lon")?.toDoubleOrNull()
+                ) { from ->
+                    val cityName = from.arguments?.getString("cityName") ?: "City"
+                    val lat = from.arguments?.getString("lat")?.toDoubleOrNull()
+                    val lon = from.arguments?.getString("lon")?.toDoubleOrNull()
                     if (lat == null || lon == null || !com.pes.travelexplorer.utils.validCoordinates(lat, lon)) {
-                        Text(stringResource(R.string.location_unavailable))
+                        LocationUnavailable(cityName, onBack = { nav.close(from) })
                         return@composable
                     }
                     TouristPlacesScreen(
                         cityName = cityName,
                         latitude = lat,
                         longitude = lon,
-                        onBackClick = { navController.popBackStack() },
-                        onOpenReview = openReview,
+                        onBackClick = { nav.close(from) },
+                        onOpenReview = { nav.open(from, Routes.review(it)) },
                         onViewOnMapClick = { name, latitude, longitude, radius, query ->
-                            val enc = URLEncoder.encode(name, StandardCharsets.UTF_8.toString())
-                            val encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8.toString())
-                            navController.navigate("map/$enc/$latitude/$longitude?radius=$radius&query=$encodedQuery")
+                            nav.open(from, Routes.map(name, latitude, longitude, radius, query))
                         }
                     )
                 }
@@ -701,22 +630,21 @@ fun AppNavGraph() {
                         navArgument("radius") { type = NavType.IntType; defaultValue = 5000 },
                         navArgument("query") { type = NavType.StringType; defaultValue = "" }
                     )
-                ) { backStackEntry ->
-                    val encodedCity = backStackEntry.arguments?.getString("cityName") ?: "City"
-                    val cityName = URLDecoder.decode(encodedCity, StandardCharsets.UTF_8.toString())
-                    val lat = backStackEntry.arguments?.getString("lat")?.toDoubleOrNull()
-                    val lon = backStackEntry.arguments?.getString("lon")?.toDoubleOrNull()
+                ) { from ->
+                    val cityName = from.arguments?.getString("cityName") ?: "City"
+                    val lat = from.arguments?.getString("lat")?.toDoubleOrNull()
+                    val lon = from.arguments?.getString("lon")?.toDoubleOrNull()
                     if (lat == null || lon == null || !com.pes.travelexplorer.utils.validCoordinates(lat, lon)) {
-                        Text(stringResource(R.string.location_unavailable))
+                        LocationUnavailable(cityName, onBack = { nav.close(from) })
                         return@composable
                     }
                     TravelMapScreen(
                         cityName = cityName,
                         latitude = lat,
                         longitude = lon,
-                        radiusMeters = backStackEntry.arguments?.getInt("radius") ?: 5000,
-                        query = URLDecoder.decode(backStackEntry.arguments?.getString("query").orEmpty(), StandardCharsets.UTF_8.toString()),
-                        onBackClick = { navController.popBackStack() }
+                        radiusMeters = from.arguments?.getInt("radius") ?: 5000,
+                        query = from.arguments?.getString("query").orEmpty(),
+                        onBackClick = { nav.close(from) }
                     )
                 }
             }
@@ -733,6 +661,18 @@ fun AppNavGraph() {
                 (context as? android.app.Activity)?.finish()
             },
             onDismiss = { showExitConfirmation = false }
+        )
+    }
+}
+
+/** Shown instead of a place's screen when its coordinates are missing or invalid. */
+@Composable
+private fun LocationUnavailable(title: String, onBack: () -> Unit) {
+    Scaffold(topBar = { ExploTopBar(title = title, onBack = onBack) }) { padding ->
+        ExploErrorState(
+            message = stringResource(R.string.location_unavailable),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            title = "Can't open this place"
         )
     }
 }
